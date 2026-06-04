@@ -1,0 +1,9 @@
+#!/bin/sh
+# Invokes the /update-docs Claude Code skill after each commit.
+# Requires Claude Code CLI installed: https://claude.ai/code
+if command -v claude >/dev/null 2>&1; then
+  echo "[docs] Running /update-docs skill..."
+  claude -p "/update-docs"
+else
+  echo "[docs] Claude Code not found — run /update-docs manually to sync docs."
+fi
