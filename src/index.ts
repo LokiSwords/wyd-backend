@@ -7,6 +7,7 @@ import { logger } from "hono/logger"
 import authRoutes      from "./routes/auth"
 import agentRoutes     from "./routes/agent"
 import characterRoutes from "./routes/characters"
+import macrosRoutes    from "./routes/macros"
 
 const app = new Hono()
 
@@ -18,6 +19,7 @@ app.get("/health", (c) => c.json({ ok: true }))
 app.route("/auth",       authRoutes)
 app.route("/agent",      agentRoutes)
 app.route("/characters", characterRoutes)
+app.route("/macros",     macrosRoutes)
 
 const port = Number(process.env.PORT ?? 3000)
 

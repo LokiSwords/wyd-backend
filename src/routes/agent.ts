@@ -1,5 +1,5 @@
 import { Hono }          from "hono"
-import { eq, and }      from "drizzle-orm"
+import { eq, and, like } from "drizzle-orm"
 import { spawn }        from "child_process"
 import { join, dirname } from "path"
 import { fileURLToPath } from "url"
@@ -101,10 +101,66 @@ interface DragonFieldConfig { destX: number; destY: number }
 
 interface NavState {
   waypointIndex: number
-  destPhase?:    0 | 1 | 2 | 3   // 0=correr X±3, 1=correr Y±3, 2=click tap+ligar macro, 3=idle após macro
-  startupDone?:  boolean          // true após executar ações de inicialização
+  destPhase?:    0 | 1 | 2 | 3
+  startupDone?:  boolean
 }
 const navStates = new Map<string, NavState>()
+
+// ── Máquina de estados para macros customizados ───────────────────────────────
+
+type ExitConditionType = "NONE" | "SPOT_FINAL" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND"
+
+interface ExitCondition {
+  id:            string
+  type:          ExitConditionType
+  x?:            number
+  y?:            number
+  tolerance?:    number
+  templateName?: string
+  region?:       { x: number; y: number; w: number; h: number }
+  nextBlockIds:  string[]
+}
+
+// ── Novo modelo de macro genérico ─────────────────────────────────────────────
+
+interface DirectionalCfgEntry { clickPoint: { x: number; y: number }; actions: DirectionAction[] }
+
+type GlobalBlock = { id: string; type: "directional"; config: { xPlus: DirectionalCfgEntry; xMinus: DirectionalCfgEntry; yPlus: DirectionalCfgEntry; yMinus: DirectionalCfgEntry } }
+
+type ExecSection =
+  | { id: string; type: "startup";       actions: DirectionAction[] }
+  | { id: string; type: "route";         waypoints: RouteWaypoint[] }
+  | { id: string; type: "actions";       actions: DirectionAction[] }
+  | { id: string; type: "macro-control"; ligarMacro: DirectionAction[]; desligarMacro: DirectionAction[] }
+
+interface ExecBlock {
+  id:             string
+  name:           string
+  sections:       ExecSection[]
+  exitConditions: ExitCondition[]
+}
+
+interface CustomMacro {
+  id:           string
+  name:         string
+  globalBlocks: GlobalBlock[]
+  execBlocks:   ExecBlock[]
+}
+
+interface BlockExecState {
+  sectionIndex:     number
+  waypointIndex:    number
+  actionsEmitted:   boolean
+  destPhase?:       0 | 1 | 2 | 3
+  monitorTriggered?: boolean  // true quando template de monitoramento foi detectado
+}
+
+interface MacroExecState {
+  macroId:       string
+  startupDone:   boolean
+  activeBlocks:  Map<string, BlockExecState>  // blockId → state
+}
+const macroExecStates = new Map<string, MacroExecState>()
 
 function clickForDirection(
   dirs: DirectionalClicks,
@@ -133,6 +189,7 @@ app.get("/config", (c) => {
     return c.json({ error: "Endereços de memória não configurados." }, 422)
   }
   navStates.delete(character.id)
+  macroExecStates.delete(character.id)
   return c.json({ characterName: character.nickname, addrX: character.addrX, addrY: character.addrY })
 })
 
@@ -140,9 +197,11 @@ app.get("/config", (c) => {
 app.post("/tick", async (c) => {
   const { character } = c.get("auth")
   const body = await c.req.json<{
-    characterName: string
-    position: { x: number; y: number }
-    isDead:   boolean
+    characterName:    string
+    position:         { x: number; y: number }
+    isDead:           boolean
+    macroId?:         string
+    templateResults?: Record<string, boolean>  // resultados de template checados pelo agent
   }>()
 
   await db.insert(agentLogs).values({
@@ -151,6 +210,12 @@ app.post("/tick", async (c) => {
     isDead: body.isDead,
   })
 
+  // ── Macro customizado ───────────────────────────────────────────────────────
+  if (body.macroId) {
+    const result = await handleCustomMacroTick(character.id, body.macroId, body.position, body.isDead, body.templateResults ?? {})
+    return c.json(result)
+  }
+
   const rows = await db.select().from(macroConfigs)
     .where(eq(macroConfigs.characterId, character.id))
 
@@ -158,6 +223,7 @@ app.post("/tick", async (c) => {
 
   if (body.isDead) {
     navStates.delete(character.id)
+    macroExecStates.delete(character.id)
     const desligarMacro = (routeRow?.config as DragonFieldRoute | undefined)?.desligarMacro ?? []
     return c.json({ objectiveId: "respawn", objectiveType: "RESPAWN", payload: { desligarMacro } })
   }
@@ -307,6 +373,317 @@ app.post("/tick", async (c) => {
   console.log(`[dest] cur=(${curX},${curY}) dest=(${cfg.destX},${cfg.destY}) click=(${clickPos.x},${clickPos.y})`)
   return c.json({ objectiveId: destLabel, objectiveType: "GO_TO_LOCATION", payload: { clickX: clickPos.x, clickY: clickPos.y } })
 })
+
+// ── Handler de macro customizado ─────────────────────────────────────────────
+
+interface CheckTemplate { name: string; region?: { x: number; y: number; w: number; h: number } }
+type Objective = { objectiveId: string; objectiveType: string; payload: object; checkTemplates?: CheckTemplate[] }
+
+async function handleCustomMacroTick(
+  characterId:     string,
+  macroId:         string,
+  position:        { x: number; y: number },
+  isDead:          boolean,
+  templateResults: Record<string, boolean>,
+): Promise<Objective> {
+  const ct: CheckTemplate[] = []  // preenchido após coletar active blocks
+  const idle = (): Objective => ({ objectiveId: "idle", objectiveType: "IDLE", payload: {}, checkTemplates: ct })
+  const obj  = (objectiveId: string, objectiveType: string, payload: object): Objective => ({ objectiveId, objectiveType, payload, checkTemplates: ct })
+
+  const allRows = await db.select().from(macroConfigs)
+    .where(eq(macroConfigs.characterId, characterId))
+
+  const macroRow = allRows.find((r) => r.macroType === `CUSTOM:${macroId}`)
+  if (!macroRow) return idle()
+  const macro = macroRow.config as CustomMacro
+
+  // Lê destino do Dragon Field para condição SPOT_FINAL
+  const dfConfig = allRows.find((r) => r.macroType === "DRAGON_FIELD")?.config as { destX?: number; destY?: number } | undefined
+  if (!macro.execBlocks?.length) return idle()
+
+  // Direcional global
+  const dirGlobal = macro.globalBlocks?.find((b): b is GlobalBlock => b.type === "directional")
+  const dirs: DirectionalClicks = dirGlobal
+    ? { xPlus: dirGlobal.config.xPlus.clickPoint, xMinus: dirGlobal.config.xMinus.clickPoint, yPlus: dirGlobal.config.yPlus.clickPoint, yMinus: dirGlobal.config.yMinus.clickPoint }
+    : { xPlus: {x:0,y:0}, xMinus: {x:0,y:0}, yPlus: {x:0,y:0}, yMinus: {x:0,y:0} }
+  const dirsActions: DirectionalActions = dirGlobal
+    ? { xPlus: dirGlobal.config.xPlus.actions, xMinus: dirGlobal.config.xMinus.actions, yPlus: dirGlobal.config.yPlus.actions, yMinus: dirGlobal.config.yMinus.actions }
+    : { xPlus: [], xMinus: [], yPlus: [], yMinus: [] }
+
+  // Morte — procura seção macro-control em qualquer bloco ativo
+  if (isDead) {
+    const exState = macroExecStates.get(characterId)
+    macroExecStates.delete(characterId)
+    let desligar: DirectionAction[] = []
+    if (exState) {
+      for (const eb of macro.execBlocks) {
+        if (exState.activeBlocks.has(eb.id)) {
+          const mc = eb.sections.find((s): s is Extract<ExecSection, {type:"macro-control"}> => s.type === "macro-control")
+          if (mc?.desligarMacro.length) { desligar = mc.desligarMacro; break }
+        }
+      }
+    }
+    return obj("respawn", "RESPAWN", { desligarMacro: desligar })
+  }
+
+  // Inicializa estado
+  let exState = macroExecStates.get(characterId)
+  if (!exState || exState.macroId !== macroId) {
+    exState = { macroId, startupDone: false, activeBlocks: new Map() }
+    exState.activeBlocks.set(macro.execBlocks[0].id, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
+    macroExecStates.set(characterId, exState)
+  }
+
+  const { x: curX, y: curY } = position
+
+  const evalCond = (cond: ExitCondition): boolean => {
+    if (cond.type === "NONE")              return false
+    if (cond.type === "SPOT_FINAL") {
+      if (!dfConfig?.destX || !dfConfig?.destY) return false
+      return curX === dfConfig.destX && curY === dfConfig.destY
+    }
+    if (cond.type === "COORDINATES_EXACT")     return curX === (cond.x ?? 0) && curY === (cond.y ?? 0)
+    if (cond.type === "COORDINATES_TOLERANCE") {
+      const tol = cond.tolerance ?? 0
+      return Math.abs(curX - (cond.x ?? 0)) <= tol && Math.abs(curY - (cond.y ?? 0)) <= tol
+    }
+    if (cond.type === "TEMPLATE_FOUND")     return templateResults[cond.templateName ?? ""] === true
+    if (cond.type === "TEMPLATE_NOT_FOUND") return templateResults[cond.templateName ?? ""] === false
+    return false
+  }
+
+  // Coleta templates a verificar (popula ct para idle/obj)
+  for (const eb of macro.execBlocks) {
+    if (!exState.activeBlocks.has(eb.id)) continue
+    for (const cond of eb.exitConditions) {
+      if ((cond.type === "TEMPLATE_FOUND" || cond.type === "TEMPLATE_NOT_FOUND") && cond.templateName) {
+        if (!ct.find((t) => t.name === cond.templateName)) {
+          ct.push({ name: cond.templateName, region: cond.region })
+        }
+      }
+    }
+  }
+
+  // Itera sobre blocos ativos
+  for (const [blockId, bst] of exState.activeBlocks) {
+    const block = macro.execBlocks.find((b) => b.id === blockId)
+    if (!block) { exState.activeBlocks.delete(blockId); continue }
+
+    const exitConds = block.exitConditions ?? []
+
+    const LOOP_SENTINEL = "__loop__"
+
+    // Checa condições de saída (não-NONE primeiro)
+    for (const cond of exitConds) {
+      if (cond.type !== "NONE" && evalCond(cond)) {
+        const isLoop = cond.nextBlockIds.length === 1 && cond.nextBlockIds[0] === LOOP_SENTINEL
+        if (isLoop) {
+          // Reinicia o bloco atual do zero
+          exState.activeBlocks.set(blockId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
+          console.log(`[macro:${macroId}] ↺ loop "${block.name}"`)
+        } else {
+          exState.activeBlocks.delete(blockId)
+          if (cond.nextBlockIds.length === 0) {
+            console.log(`[macro:${macroId}] bloco "${block.name}" concluído`)
+          } else {
+            for (const nextId of cond.nextBlockIds) {
+              const next = macro.execBlocks.find((b) => b.id === nextId)
+              if (next && !exState.activeBlocks.has(nextId)) {
+                exState.activeBlocks.set(nextId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
+                console.log(`[macro:${macroId}] → "${next.name}"`)
+              }
+            }
+          }
+        }
+        if (exState.activeBlocks.size === 0) { macroExecStates.delete(characterId); return idle() }
+        macroExecStates.set(characterId, exState)
+        return idle()
+      }
+    }
+
+    // Executa seções do bloco em ordem
+    const sections = block.sections ?? []
+    while (bst.sectionIndex < sections.length) {
+      const sec = sections[bst.sectionIndex]
+
+      if (sec.type === "startup") {
+        if (!exState.startupDone && sec.actions.length > 0) {
+          exState.startupDone = true; macroExecStates.set(characterId, exState)
+          return obj(`startup-${block.id}`, "EXECUTE_ACTIONS", { actions: sec.actions })
+        }
+        bst.sectionIndex++; continue
+      }
+
+      if (sec.type === "actions") {
+        // Detecta ação de monitoramento: WAIT_FOR_IMAGE sem timeout no início da sequência
+        // Converte para verificação não-bloqueante via checkTemplates — não bloqueia outros blocos
+        const firstAct = sec.actions[0] as DirectionAction | undefined
+        const isMonitor = firstAct?.type === "WAIT_FOR_IMAGE" &&
+          (firstAct.timeoutMs === 0 || firstAct.timeoutMs === undefined || firstAct.timeoutMs === null)
+
+        if (isMonitor) {
+          const tName  = firstAct!.templateName ?? ""
+          const region = firstAct!.region
+
+          // Adiciona template ao checkTemplates para o agente verificar no próximo tick
+          if (tName && !ct.find((t) => t.name === tName)) ct.push({ name: tName, region })
+
+          if (bst.monitorTriggered) {
+            // Template foi detectado → executa ações restantes (PRESS_KEY, WAIT, etc.) com prioridade
+            const rest = sec.actions.slice(1)
+            if (!bst.actionsEmitted && rest.length > 0) {
+              bst.actionsEmitted = true; macroExecStates.set(characterId, exState)
+              return obj(`monitor-exec-${block.id}-${sec.id}`, "EXECUTE_ACTIONS", { actions: rest })
+            }
+            bst.sectionIndex++; bst.actionsEmitted = false; bst.monitorTriggered = false; continue
+          }
+
+          // Verifica se o template foi encontrado neste tick
+          if (tName && templateResults[tName] === true) {
+            bst.monitorTriggered = true
+            macroExecStates.set(characterId, exState)
+            // Não retorna: continua processamento para executar ações restantes no próximo tick
+          }
+
+          // Monitoramento em background — passa para o próximo bloco ativo neste tick
+          macroExecStates.set(characterId, exState)
+          continue
+        }
+
+        // Ações normais (com timeout definido = foreground, tem prioridade)
+        if (!bst.actionsEmitted && sec.actions.length > 0) {
+          bst.actionsEmitted = true; macroExecStates.set(characterId, exState)
+          return obj(`actions-${block.id}-${sec.id}`, "EXECUTE_ACTIONS", { actions: sec.actions })
+        }
+        bst.sectionIndex++; bst.actionsEmitted = false; continue
+      }
+
+      if (sec.type === "route") {
+        const wps = sec.waypoints as RouteWaypoint[]
+
+        if (bst.waypointIndex >= wps.length) {
+          // Waypoints concluídos — verifica se há condição de destino para ajuste fino
+          const spotCond = block.exitConditions.find((c) => c.type === "SPOT_FINAL")
+          const exactCond = block.exitConditions.find(
+            (c) => c.type === "COORDINATES_EXACT" || c.type === "COORDINATES_TOLERANCE"
+          )
+          // Determina coordenadas de destino: SPOT_FINAL → dfConfig, EXACT/TOLERANCE → da própria condição
+          const destX = spotCond
+            ? (dfConfig?.destX ?? 0)
+            : exactCond ? (exactCond.x ?? 0) : 0
+          const destY = spotCond
+            ? (dfConfig?.destY ?? 0)
+            : exactCond ? (exactCond.y ?? 0) : 0
+          const hasDestCond = !!(spotCond || exactCond) && (destX !== 0 || destY !== 0)
+          if (!hasDestCond) {
+            bst.sectionIndex++; bst.waypointIndex = 0; continue
+          }
+          const dp    = bst.destPhase ?? 0
+
+          // Fase 0: correr até X ±3
+          if (dp === 0) {
+            bst.destPhase = 1; macroExecStates.set(characterId, exState)
+            const runActs = actionsForDirection(dirsActions, "X", curX, destX)
+            if (runActs.length > 0)
+              return obj("dest-run-x", "NAVIGATE_RUN", { actions: runActs, axis: "X", target: destX, tolerance: 3 })
+            return idle()
+          }
+
+          // Fase 1: correr até Y ±3
+          if (dp === 1) {
+            bst.destPhase = 2; macroExecStates.set(characterId, exState)
+            const runActs = actionsForDirection(dirsActions, "Y", curY, destY)
+            if (runActs.length > 0)
+              return obj("dest-run-y", "NAVIGATE_RUN", { actions: runActs, axis: "Y", target: destY, tolerance: 3 })
+            return idle()
+          }
+
+          // Fase 3: macro ligado → avança seção
+          if (dp === 3) {
+            bst.sectionIndex++; bst.waypointIndex = 0; bst.destPhase = undefined; continue
+          }
+
+          // Fase 2: click tap até coord exata
+          const atExact = curX === destX && curY === destY
+          if (atExact) {
+            bst.destPhase = 3; macroExecStates.set(characterId, exState)
+            // Ligar macro: procura seção macro-control no bloco
+            const mcSec = block.sections.find((s): s is Extract<ExecSection, { type: "macro-control" }> => s.type === "macro-control")
+            if (mcSec?.ligarMacro.length)
+              return obj("ligar-macro", "EXECUTE_ACTIONS", { actions: mcSec.ligarMacro })
+            bst.sectionIndex++; bst.waypointIndex = 0; bst.destPhase = undefined; continue
+          }
+
+          const atDestX  = curX === destX
+          const clickPos = atDestX
+            ? clickForDirection(dirs, "Y", curY, destY)
+            : clickForDirection(dirs, "X", curX, destX)
+          macroExecStates.set(characterId, exState)
+          return obj(`dest-tap-${atDestX ? "Y" : "X"}`, "GO_TO_LOCATION", { clickX: clickPos.x, clickY: clickPos.y })
+        }
+
+        const wp = wps[bst.waypointIndex]
+        if (wp.type === "action") {
+          bst.waypointIndex++; macroExecStates.set(characterId, exState)
+          return obj(`route-action-${bst.waypointIndex}`, "EXECUTE_ACTIONS", { actions: wp.actions })
+        }
+        const curVal = wp.axis === "X" ? curX : curY
+        const tol    = wp.hasTolerance ? wp.tolerance : 0
+        if (Math.abs(curVal - wp.target) <= tol) {
+          bst.waypointIndex++; macroExecStates.set(characterId, exState); return idle()
+        }
+        if (wp.hasTolerance) {
+          const actions = wp.direction
+            ? (dirsActions[wp.direction as keyof typeof dirsActions] ?? [])
+            : actionsForDirection(dirsActions, wp.axis, curVal, wp.target)
+          bst.waypointIndex++; macroExecStates.set(characterId, exState)
+          return obj(`route-run-${bst.waypointIndex - 1}`, "NAVIGATE_RUN", { actions, axis: wp.axis, target: wp.target, tolerance: wp.tolerance })
+        }
+        const clickPos = clickForDirection(dirs, wp.axis, curVal, wp.target)
+        macroExecStates.set(characterId, exState)
+        return obj(`route-nav-${bst.waypointIndex}`, "GO_TO_LOCATION", { clickX: clickPos.x, clickY: clickPos.y })
+      }
+
+      if (sec.type === "macro-control") {
+        // ligar macro: tratado externamente (via exit condition coordenada) — skip por ora
+        bst.sectionIndex++; continue
+      }
+
+      bst.sectionIndex++
+    }
+
+    // Todas as seções concluídas — checa NONE
+    const noneCond = exitConds.find((c) => c.type === "NONE")
+    if (noneCond) {
+      const isNoneLoop = noneCond.nextBlockIds.length === 1 && noneCond.nextBlockIds[0] === LOOP_SENTINEL
+      if (isNoneLoop) {
+        exState.activeBlocks.set(blockId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
+        console.log(`[macro:${macroId}] ↺ loop "${block.name}"`)
+      } else {
+        exState.activeBlocks.delete(blockId)
+        for (const nextId of noneCond.nextBlockIds) {
+          const next = macro.execBlocks.find((b) => b.id === nextId)
+          if (next && !exState.activeBlocks.has(nextId)) {
+            exState.activeBlocks.set(nextId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
+          }
+        }
+      }
+      if (exState.activeBlocks.size === 0) { macroExecStates.delete(characterId); return idle() }
+      macroExecStates.set(characterId, exState)
+      return idle()
+    }
+
+    // Sem condição de saída → reinicia seções (loop) e passa para o próximo bloco ativo
+    // Blocos de monitoramento (sem seções) não consomem o tick — continue deixa a Rota processar
+    bst.sectionIndex = 0; bst.waypointIndex = 0; bst.actionsEmitted = false
+    exState.startupDone = true
+    macroExecStates.set(characterId, exState)
+    continue  // não bloqueia — próximo bloco processa neste mesmo tick
+  }
+
+  if (exState.activeBlocks.size === 0) { macroExecStates.delete(characterId) }
+  return idle()
+}
 
 // POST /agent/error
 app.post("/error", async (c) => {
