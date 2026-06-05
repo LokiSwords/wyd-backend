@@ -99,12 +99,43 @@ interface DragonFieldRoute {
 }
 interface DragonFieldConfig { destX: number; destY: number }
 
+interface NavRunning {
+  axis:       "X" | "Y"
+  target:     number
+  tolerance:  number
+  advance:    "waypoint" | "destPhase"
+  lastVal:    number | null
+  stuckTicks: number
+  runActions: DirectionAction[]  // ações originais da corrida (usadas no unstuck)
+}
 interface NavState {
   waypointIndex: number
   destPhase?:    0 | 1 | 2 | 3
   startupDone?:  boolean
+  navigating?:   NavRunning
 }
 const navStates = new Map<string, NavState>()
+
+function unstuckActions(nav: NavRunning, dirsActions: DirectionalActions): DirectionAction[] {
+  const perpActions = nav.axis === "X"
+    ? (Math.random() < 0.5 ? dirsActions.yPlus : dirsActions.yMinus)
+    : (Math.random() < 0.5 ? dirsActions.xPlus : dirsActions.xMinus)
+  return [
+    ...perpActions,
+    { type: "WAIT", ms: 400 },
+    ...nav.runActions,
+  ]
+}
+
+const STOP_RUN_ACTIONS: DirectionAction[] = [
+  { type: "PRESS_KEY", key: "]" },
+  { type: "WAIT", ms: 100 },
+  { type: "PRESS_KEY", key: "TAB" },
+  { type: "WAIT", ms: 100 },
+  { type: "PRESS_KEY", key: "TAB" },
+  { type: "WAIT", ms: 100 },
+  { type: "PRESS_KEY", key: "TAB" },
+]
 
 // ── Máquina de estados para macros customizados ───────────────────────────────
 
@@ -148,11 +179,12 @@ interface CustomMacro {
 }
 
 interface BlockExecState {
-  sectionIndex:     number
-  waypointIndex:    number
-  actionsEmitted:   boolean
-  destPhase?:       0 | 1 | 2 | 3
-  monitorTriggered?: boolean  // true quando template de monitoramento foi detectado
+  sectionIndex:      number
+  waypointIndex:     number
+  actionsEmitted:    boolean
+  destPhase?:        0 | 1 | 2 | 3
+  monitorTriggered?: boolean
+  navigating?:       NavRunning
 }
 
 interface MacroExecState {
@@ -248,6 +280,34 @@ app.post("/tick", async (c) => {
 
   console.log(`[tick] char=${character.nickname} pos=(${curX},${curY}) wp=${state.waypointIndex}/${waypoints.length}`)
 
+  // Verifica chegada ao target de corrida atual
+  if (state.navigating) {
+    const nav = state.navigating
+    const curVal = nav.axis === "X" ? curX : curY
+    if (Math.abs(curVal - nav.target) <= nav.tolerance) {
+      console.log(`[nav] chegou ${nav.axis}=${curVal} target=${nav.target} ±${nav.tolerance}`)
+      state.navigating = undefined
+      if (nav.advance === "waypoint") state.waypointIndex++
+      else state.destPhase = ((state.destPhase ?? 0) + 1) as 0 | 1 | 2 | 3
+      navStates.set(character.id, state)
+      return c.json({ objectiveId: "stop-run", objectiveType: "EXECUTE_ACTIONS", payload: { actions: STOP_RUN_ACTIONS } })
+    }
+    if (curVal === nav.lastVal) {
+      nav.stuckTicks++
+      if (nav.stuckTicks >= 10) {
+        console.log(`[nav] stuck ${nav.axis}=${curVal} — curva`)
+        nav.stuckTicks = 0
+        navStates.set(character.id, state)
+        return c.json({ objectiveId: "unstuck", objectiveType: "EXECUTE_ACTIONS", payload: { actions: unstuckActions(nav, dirsActions) } })
+      }
+    } else {
+      nav.stuckTicks = 0
+      nav.lastVal = curVal
+    }
+    navStates.set(character.id, state)
+    return c.json({ objectiveId: "running", objectiveType: "IDLE", payload: {} })
+  }
+
   // Ações de inicialização — executam uma vez ao iniciar o agent (navState fresco)
   if (!state.startupDone) {
     state.startupDone = true
@@ -286,13 +346,12 @@ app.post("/tick", async (c) => {
     }
 
     if (wp.hasTolerance) {
-      // Direção explícita tem prioridade; senão auto-detecta pela posição atual
       const actions = wp.direction
         ? (dirsActions[wp.direction] ?? [])
         : actionsForDirection(dirsActions, wp.axis, curVal, wp.target)
-      state.waypointIndex++
+      state.navigating = { axis: wp.axis, target: wp.target, tolerance: wp.tolerance, advance: "waypoint", lastVal: null, stuckTicks: 0, runActions: actions }
       navStates.set(character.id, state)
-      console.log(`[nav] NAVIGATE_RUN wp=${state.waypointIndex - 1} axis=${wp.axis} cur=${curVal} target=${wp.target} tol=${wp.tolerance} dir=${wp.direction ?? "auto"}`)
+      console.log(`[nav] NAVIGATE_RUN wp=${state.waypointIndex} axis=${wp.axis} cur=${curVal} target=${wp.target} tol=${wp.tolerance} dir=${wp.direction ?? "auto"}`)
       return c.json({
         objectiveId: label,
         objectiveType: "NAVIGATE_RUN",
@@ -314,10 +373,10 @@ app.post("/tick", async (c) => {
 
   // Fase 0 → correr até X ±3
   if (destPhase === 0) {
-    state.destPhase = 1
-    navStates.set(character.id, state)
     const runActions = actionsForDirection(dirsActions, "X", curX, cfg.destX)
     if (runActions.length > 0) {
+      state.navigating = { axis: "X", target: cfg.destX, tolerance: 3, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions }
+      navStates.set(character.id, state)
       console.log(`[dest] NAVIGATE_RUN X cur=${curX} target=${cfg.destX}`)
       return c.json({
         objectiveId:   "dest-run-x",
@@ -325,16 +384,17 @@ app.post("/tick", async (c) => {
         payload:       { actions: runActions, axis: "X", target: cfg.destX, tolerance: 3 },
       })
     }
-    // sem ações de corrida → avança fase via IDLE, próximo tick entra na fase 1
+    state.destPhase = 1
+    navStates.set(character.id, state)
     return c.json({ objectiveId: "dest-run-x-skip", objectiveType: "IDLE", payload: {} })
   }
 
   // Fase 1 → correr até Y ±3
   if (destPhase === 1) {
-    state.destPhase = 2
-    navStates.set(character.id, state)
     const runActions = actionsForDirection(dirsActions, "Y", curY, cfg.destY)
     if (runActions.length > 0) {
+      state.navigating = { axis: "Y", target: cfg.destY, tolerance: 3, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions }
+      navStates.set(character.id, state)
       console.log(`[dest] NAVIGATE_RUN Y cur=${curY} target=${cfg.destY}`)
       return c.json({
         objectiveId:   "dest-run-y",
@@ -342,6 +402,8 @@ app.post("/tick", async (c) => {
         payload:       { actions: runActions, axis: "Y", target: cfg.destY, tolerance: 3 },
       })
     }
+    state.destPhase = 2
+    navStates.set(character.id, state)
     return c.json({ objectiveId: "dest-run-y-skip", objectiveType: "IDLE", payload: {} })
   }
 
@@ -469,6 +531,33 @@ async function handleCustomMacroTick(
     const block = macro.execBlocks.find((b) => b.id === blockId)
     if (!block) { exState.activeBlocks.delete(blockId); continue }
 
+    // Verifica chegada ao target de corrida do bloco
+    if (bst.navigating) {
+      const nav = bst.navigating
+      const curVal = nav.axis === "X" ? curX : curY
+      if (Math.abs(curVal - nav.target) <= nav.tolerance) {
+        bst.navigating = undefined
+        if (nav.advance === "waypoint") bst.waypointIndex++
+        else bst.destPhase = ((bst.destPhase ?? 0) + 1) as 0 | 1 | 2 | 3
+        macroExecStates.set(characterId, exState)
+        return obj("stop-run", "EXECUTE_ACTIONS", { actions: STOP_RUN_ACTIONS })
+      }
+      if (curVal === nav.lastVal) {
+        nav.stuckTicks++
+        if (nav.stuckTicks >= 10) {
+          console.log(`[macro:${macroId}] stuck ${nav.axis}=${curVal} — curva`)
+          nav.stuckTicks = 0
+          macroExecStates.set(characterId, exState)
+          return obj("unstuck", "EXECUTE_ACTIONS", { actions: unstuckActions(nav, dirsActions) })
+        }
+      } else {
+        nav.stuckTicks = 0
+        nav.lastVal = curVal
+      }
+      macroExecStates.set(characterId, exState)
+      return idle()
+    }
+
     const exitConds = block.exitConditions ?? []
 
     const LOOP_SENTINEL = "__loop__"
@@ -582,19 +671,25 @@ async function handleCustomMacroTick(
 
           // Fase 0: correr até X ±3
           if (dp === 0) {
-            bst.destPhase = 1; macroExecStates.set(characterId, exState)
             const runActs = actionsForDirection(dirsActions, "X", curX, destX)
-            if (runActs.length > 0)
+            if (runActs.length > 0) {
+              bst.navigating = { axis: "X", target: destX, tolerance: 3, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions: runActs }
+              macroExecStates.set(characterId, exState)
               return obj("dest-run-x", "NAVIGATE_RUN", { actions: runActs, axis: "X", target: destX, tolerance: 3 })
+            }
+            bst.destPhase = 1; macroExecStates.set(characterId, exState)
             return idle()
           }
 
           // Fase 1: correr até Y ±3
           if (dp === 1) {
-            bst.destPhase = 2; macroExecStates.set(characterId, exState)
             const runActs = actionsForDirection(dirsActions, "Y", curY, destY)
-            if (runActs.length > 0)
+            if (runActs.length > 0) {
+              bst.navigating = { axis: "Y", target: destY, tolerance: 3, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions: runActs }
+              macroExecStates.set(characterId, exState)
               return obj("dest-run-y", "NAVIGATE_RUN", { actions: runActs, axis: "Y", target: destY, tolerance: 3 })
+            }
+            bst.destPhase = 2; macroExecStates.set(characterId, exState)
             return idle()
           }
 
@@ -636,8 +731,9 @@ async function handleCustomMacroTick(
           const actions = wp.direction
             ? (dirsActions[wp.direction as keyof typeof dirsActions] ?? [])
             : actionsForDirection(dirsActions, wp.axis, curVal, wp.target)
-          bst.waypointIndex++; macroExecStates.set(characterId, exState)
-          return obj(`route-run-${bst.waypointIndex - 1}`, "NAVIGATE_RUN", { actions, axis: wp.axis, target: wp.target, tolerance: wp.tolerance })
+          bst.navigating = { axis: wp.axis, target: wp.target, tolerance: wp.tolerance, advance: "waypoint", lastVal: null, stuckTicks: 0, runActions: actions }
+          macroExecStates.set(characterId, exState)
+          return obj(`route-run-${bst.waypointIndex}`, "NAVIGATE_RUN", { actions, axis: wp.axis, target: wp.target, tolerance: wp.tolerance })
         }
         const clickPos = clickForDirection(dirs, wp.axis, curVal, wp.target)
         macroExecStates.set(characterId, exState)
