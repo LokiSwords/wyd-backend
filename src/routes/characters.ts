@@ -142,18 +142,19 @@ app.put("/:name/dragon-field-route", async (c) => {
   const body = await c.req.json<{
     directionalClicks:  Record<string, { x: number; y: number }>
     directionalActions: Record<string, object[]>
-    waypoints: {
-      axis:         "X" | "Y"
-      target:       number
-      hasTolerance: boolean
-      tolerance:    number
-    }[]
+    waypoints:          object[]
+    ligarMacro?:        object[]
+    desligarMacro?:     object[]
+    startupActions?:    object[]
   }>()
 
   await upsertMacroConfig(character.id, "DRAGON_FIELD_ROUTE", {
     directionalClicks:  body.directionalClicks,
     directionalActions: body.directionalActions ?? {},
     waypoints:          body.waypoints ?? [],
+    ligarMacro:         body.ligarMacro     ?? [],
+    desligarMacro:      body.desligarMacro  ?? [],
+    startupActions:     body.startupActions ?? [],
   })
 
   return c.json({ ok: true })

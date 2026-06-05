@@ -50,19 +50,24 @@ app.post("/test-direction", async (c) => {
   })
 })
 
-const DEST_THRESHOLD = 20
+const DEST_THRESHOLD = 0
 
 interface ClickPoint { x: number; y: number }
 
-type DirectionActionType = "MOVE_MOUSE" | "MOVE_MOUSE_BY" | "MIDDLE_DOWN" | "MIDDLE_UP" | "PRESS_KEY" | "WAIT"
+type DirectionActionType = "MOVE_MOUSE" | "MOVE_MOUSE_BY" | "MIDDLE_DOWN" | "MIDDLE_UP" | "PRESS_KEY" | "WAIT" | "CLICK_UNTIL_IMAGE" | "WAIT_FOR_IMAGE"
 interface DirectionAction {
-  type: DirectionActionType
-  x?:   number   // MOVE_MOUSE
-  y?:   number   // MOVE_MOUSE
-  dx?:  number   // MOVE_MOUSE_BY
-  dy?:  number   // MOVE_MOUSE_BY
-  key?: string   // PRESS_KEY
-  ms?:  number   // WAIT
+  type:          DirectionActionType
+  x?:            number   // MOVE_MOUSE / CLICK_UNTIL_IMAGE
+  y?:            number   // MOVE_MOUSE / CLICK_UNTIL_IMAGE
+  dx?:           number   // MOVE_MOUSE_BY
+  dy?:           number   // MOVE_MOUSE_BY
+  key?:          string   // PRESS_KEY
+  ms?:           number   // WAIT / CLICK_UNTIL_IMAGE interval
+  templateName?: string   // CLICK_UNTIL_IMAGE / WAIT_FOR_IMAGE
+  region?:       { x: number; y: number; w: number; h: number }
+  timeoutMs?:    number   // CLICK_UNTIL_IMAGE / WAIT_FOR_IMAGE
+  moveAfterX?:   number   // CLICK_UNTIL_IMAGE: mover cursor após clique
+  moveAfterY?:   number
 }
 
 interface DirectionalClicks {
@@ -73,19 +78,32 @@ interface DirectionalActions {
   xPlus: DirectionAction[]; xMinus: DirectionAction[]
   yPlus: DirectionAction[]; yMinus: DirectionAction[]
 }
-interface RouteWaypoint {
+interface WaypointStep {
+  type?: "waypoint"
   axis: "X" | "Y"; target: number
   hasTolerance: boolean; tolerance: number
   direction?: "xPlus" | "xMinus" | "yPlus" | "yMinus"
 }
+interface ActionRouteStep {
+  type: "action"
+  actions: DirectionAction[]
+}
+type RouteWaypoint = WaypointStep | ActionRouteStep
 interface DragonFieldRoute {
   directionalClicks:  DirectionalClicks
   directionalActions: DirectionalActions
   waypoints:          RouteWaypoint[]
+  ligarMacro?:        DirectionAction[]
+  desligarMacro?:     DirectionAction[]
+  startupActions?:    DirectionAction[]
 }
 interface DragonFieldConfig { destX: number; destY: number }
 
-interface NavState { waypointIndex: number }
+interface NavState {
+  waypointIndex: number
+  destPhase?:    0 | 1 | 2 | 3   // 0=correr X±3, 1=correr Y±3, 2=click tap+ligar macro, 3=idle após macro
+  startupDone?:  boolean          // true após executar ações de inicialização
+}
 const navStates = new Map<string, NavState>()
 
 function clickForDirection(
@@ -133,15 +151,16 @@ app.post("/tick", async (c) => {
     isDead: body.isDead,
   })
 
-  if (body.isDead) {
-    navStates.delete(character.id)
-    return c.json({ objectiveId: "", objectiveType: "RESPAWN", payload: {} })
-  }
-
   const rows = await db.select().from(macroConfigs)
     .where(eq(macroConfigs.characterId, character.id))
 
   const routeRow  = rows.find((r) => r.macroType === "DRAGON_FIELD_ROUTE")
+
+  if (body.isDead) {
+    navStates.delete(character.id)
+    const desligarMacro = (routeRow?.config as DragonFieldRoute | undefined)?.desligarMacro ?? []
+    return c.json({ objectiveId: "respawn", objectiveType: "RESPAWN", payload: { desligarMacro } })
+  }
   const configRow = rows.find((r) => r.macroType === "DRAGON_FIELD")
 
   if (!routeRow || !configRow) {
@@ -163,8 +182,31 @@ app.post("/tick", async (c) => {
 
   console.log(`[tick] char=${character.nickname} pos=(${curX},${curY}) wp=${state.waypointIndex}/${waypoints.length}`)
 
+  // Ações de inicialização — executam uma vez ao iniciar o agent (navState fresco)
+  if (!state.startupDone) {
+    state.startupDone = true
+    navStates.set(character.id, state)
+    const startupActions = route.startupActions ?? []
+    if (startupActions.length > 0) {
+      console.log(`[startup] EXECUTE_ACTIONS (${startupActions.length} ações)`)
+      return c.json({ objectiveId: "startup", objectiveType: "EXECUTE_ACTIONS", payload: { actions: startupActions } })
+    }
+  }
+
   if (state.waypointIndex < waypoints.length) {
-    const wp     = waypoints[state.waypointIndex]
+    const wp = waypoints[state.waypointIndex]
+
+    if (wp.type === "action") {
+      state.waypointIndex++
+      navStates.set(character.id, state)
+      console.log(`[nav] EXECUTE_ACTIONS step=${state.waypointIndex - 1} count=${wp.actions.length}`)
+      return c.json({
+        objectiveId:   `action-${state.waypointIndex - 1}`,
+        objectiveType: "EXECUTE_ACTIONS",
+        payload:       { actions: wp.actions },
+      })
+    }
+
     const curVal = wp.axis === "X" ? curX : curY
     const tol    = wp.hasTolerance ? wp.tolerance : 0
     const label  = `wp-${state.waypointIndex}(${wp.axis}=${wp.target})`
@@ -199,13 +241,64 @@ app.post("/tick", async (c) => {
     return c.json({ objectiveId: label, objectiveType: "GO_TO_LOCATION", payload: { clickX: clickPos.x, clickY: clickPos.y } })
   }
 
-  // Todos os waypoints concluídos — destino final (sempre modo click)
-  if (Math.abs(curX - cfg.destX) <= DEST_THRESHOLD && Math.abs(curY - cfg.destY) <= DEST_THRESHOLD) {
-    navStates.delete(character.id)
+  // Todos os waypoints concluídos — destino final em 3 fases explícitas
+  // navState NÃO é deletado ao chegar: sem isso o próximo tick voltaria para waypointIndex=0.
+  // É limpo apenas por respawn ou GET /agent/config (início do agente).
+  const destPhase = state.destPhase ?? 0
+
+  // Fase 0 → correr até X ±3
+  if (destPhase === 0) {
+    state.destPhase = 1
+    navStates.set(character.id, state)
+    const runActions = actionsForDirection(dirsActions, "X", curX, cfg.destX)
+    if (runActions.length > 0) {
+      console.log(`[dest] NAVIGATE_RUN X cur=${curX} target=${cfg.destX}`)
+      return c.json({
+        objectiveId:   "dest-run-x",
+        objectiveType: "NAVIGATE_RUN",
+        payload:       { actions: runActions, axis: "X", target: cfg.destX, tolerance: 3 },
+      })
+    }
+    // sem ações de corrida → avança fase via IDLE, próximo tick entra na fase 1
+    return c.json({ objectiveId: "dest-run-x-skip", objectiveType: "IDLE", payload: {} })
+  }
+
+  // Fase 1 → correr até Y ±3
+  if (destPhase === 1) {
+    state.destPhase = 2
+    navStates.set(character.id, state)
+    const runActions = actionsForDirection(dirsActions, "Y", curY, cfg.destY)
+    if (runActions.length > 0) {
+      console.log(`[dest] NAVIGATE_RUN Y cur=${curY} target=${cfg.destY}`)
+      return c.json({
+        objectiveId:   "dest-run-y",
+        objectiveType: "NAVIGATE_RUN",
+        payload:       { actions: runActions, axis: "Y", target: cfg.destY, tolerance: 3 },
+      })
+    }
+    return c.json({ objectiveId: "dest-run-y-skip", objectiveType: "IDLE", payload: {} })
+  }
+
+  // Fase 3 → macro já ligado, fica em IDLE
+  if (destPhase === 3) {
     return c.json({ objectiveId: "arrived", objectiveType: "IDLE", payload: {} })
   }
 
-  const atDestX = Math.abs(curX - cfg.destX) <= DEST_THRESHOLD
+  // Fase 2 → click tap; ao coincidir exatamente com a coordenada final, dispara ligar macro
+  const atExact = curX === cfg.destX && curY === cfg.destY
+  if (atExact) {
+    const ligarMacro = route.ligarMacro ?? []
+    if (ligarMacro.length > 0) {
+      state.destPhase = 3
+      navStates.set(character.id, state)
+      console.log(`[dest] EXECUTE_ACTIONS ligar-macro — coord exata (${curX},${curY})`)
+      return c.json({ objectiveId: "ligar-macro", objectiveType: "EXECUTE_ACTIONS", payload: { actions: ligarMacro } })
+    }
+    return c.json({ objectiveId: "arrived", objectiveType: "IDLE", payload: {} })
+  }
+
+  // Ainda não chegou → click tap na direção necessária
+  const atDestX  = curX === cfg.destX
   const clickPos = atDestX
     ? clickForDirection(dirs, "Y", curY, cfg.destY)
     : clickForDirection(dirs, "X", curX, cfg.destX)
