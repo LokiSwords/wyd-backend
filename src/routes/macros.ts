@@ -13,16 +13,29 @@ app.use("*", authMiddleware)
 export type ExitConditionType =
   | "NONE"
   | "ON_DEATH"
+  | "SPOT_FINAL"
   | "COORDINATES_EXACT"
   | "COORDINATES_TOLERANCE"
+  | "TEMPLATE_FOUND"
+  | "TEMPLATE_NOT_FOUND"
 
 export interface ExitCondition {
+  id:            string
+  type:          ExitConditionType
+  x?:            number
+  y?:            number
+  tolerance?:    number
+  templateName?: string
+  region?:       { x: number; y: number; w: number; h: number }
+  nextBlockId:   string | null  // null = parar o macro
+}
+
+export interface ParallelBlock {
   id:          string
-  type:        ExitConditionType
-  x?:          number
-  y?:          number
-  tolerance?:  number
-  nextBlockId: string | null  // null = parar o macro
+  name:        string
+  trigger:     { type: ExitConditionType; templateName?: string; region?: { x: number; y: number; w: number; h: number } }
+  sections:    object[]
+  onComplete?: { clearMainFlow?: boolean; startBlockId?: string }
 }
 
 export interface MacroBlock {
@@ -49,6 +62,7 @@ export interface CustomMacro {
   // novo modelo (blocos tipados)
   globalBlocks?:      object[]
   execBlocks?:        object[]
+  parallelBlocks?:    ParallelBlock[]
   // modelo legado
   blocks?:            MacroBlock[]
   directionalClicks?:  { xPlus: { x: number; y: number }; xMinus: { x: number; y: number }; yPlus: { x: number; y: number }; yMinus: { x: number; y: number } }
@@ -131,10 +145,11 @@ app.put("/:id", async (c) => {
   const { character } = c.get("auth")
   const id   = c.req.param("id")
   const body = await c.req.json<{
-    name?:         string
-    globalBlocks?: object[]
-    execBlocks?:   object[]
-    blocks?:       object[]   // campo legado, ignorado
+    name?:           string
+    globalBlocks?:   object[]
+    execBlocks?:     object[]
+    parallelBlocks?: object[]
+    blocks?:         object[]   // campo legado, ignorado
   }>()
 
   const existing = await getMacro(character.id, id)
@@ -142,9 +157,10 @@ app.put("/:id", async (c) => {
 
   const updated = {
     ...existing,
-    name:         body.name         ?? existing.name,
-    globalBlocks: body.globalBlocks ?? (existing as any).globalBlocks ?? [],
-    execBlocks:   body.execBlocks   ?? (existing as any).execBlocks   ?? [],
+    name:           body.name           ?? existing.name,
+    globalBlocks:   body.globalBlocks   ?? (existing as any).globalBlocks   ?? [],
+    execBlocks:     body.execBlocks     ?? (existing as any).execBlocks     ?? [],
+    parallelBlocks: body.parallelBlocks ?? (existing as any).parallelBlocks ?? [],
   }
   await db
     .update(macroConfigs)

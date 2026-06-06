@@ -142,7 +142,7 @@ const STOP_RUN_ACTIONS: DirectionAction[] = [
 
 // ── Máquina de estados para macros customizados ───────────────────────────────
 
-type ExitConditionType = "NONE" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND"
+type ExitConditionType = "NONE" | "ON_DEATH" | "SPOT_FINAL" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND"
 
 interface ExitCondition {
   id:            string
@@ -175,11 +175,20 @@ interface ExecBlock {
   exitConditions: ExitCondition[]
 }
 
+interface ParallelBlock {
+  id:          string
+  name:        string
+  trigger:     ExitCondition
+  sections:    ExecSection[]
+  onComplete?: { clearMainFlow?: boolean; startBlockId?: string }
+}
+
 interface CustomMacro {
-  id:           string
-  name:         string
-  globalBlocks: GlobalBlock[]
-  execBlocks:   ExecBlock[]
+  id:              string
+  name:            string
+  globalBlocks:    GlobalBlock[]
+  execBlocks:      ExecBlock[]
+  parallelBlocks?: ParallelBlock[]
 }
 
 interface BlockExecState {
@@ -192,10 +201,18 @@ interface BlockExecState {
   lastMonitorCheckAt?: number  // timestamp da última checagem de template (throttle por intervalMs)
 }
 
+interface ParallelBlockState {
+  triggered:       boolean
+  sectionIndex:    number
+  actionsEmitted:  boolean
+  onCompleteDone?: boolean  // impede re-disparo enquanto condição ainda é verdadeira
+}
+
 interface MacroExecState {
-  macroId:       string
-  startupDone:   boolean
-  activeBlocks:  Map<string, BlockExecState>  // blockId → state
+  macroId:             string
+  startupDone:         boolean
+  activeBlocks:        Map<string, BlockExecState>
+  parallelBlockStates: Map<string, ParallelBlockState>
 }
 const macroExecStates = new Map<string, MacroExecState>()
 
@@ -497,34 +514,24 @@ async function handleCustomMacroTick(
     ? { xPlus: dirGlobal.config.xPlus.actions, xMinus: dirGlobal.config.xMinus.actions, yPlus: dirGlobal.config.yPlus.actions, yMinus: dirGlobal.config.yMinus.actions }
     : { xPlus: [], xMinus: [], yPlus: [], yMinus: [] }
 
-  // Morte — procura seção macro-control em qualquer bloco ativo
-  if (isDead) {
-    const exState = macroExecStates.get(characterId)
-    macroExecStates.delete(characterId)
-    let desligar: DirectionAction[] = []
-    if (exState) {
-      for (const eb of macro.execBlocks) {
-        if (exState.activeBlocks.has(eb.id)) {
-          const mc = eb.sections.find((s): s is Extract<ExecSection, {type:"macro-control"}> => s.type === "macro-control")
-          if (mc?.desligarMacro.length) { desligar = mc.desligarMacro; break }
-        }
-      }
-    }
-    return obj("respawn", "RESPAWN", { desligarMacro: desligar })
-  }
-
   // Inicializa estado
   let exState = macroExecStates.get(characterId)
   if (!exState || exState.macroId !== macroId) {
-    exState = { macroId, startupDone: false, activeBlocks: new Map() }
+    exState = { macroId, startupDone: false, activeBlocks: new Map(), parallelBlockStates: new Map() }
     exState.activeBlocks.set(macro.execBlocks[0].id, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
     macroExecStates.set(characterId, exState)
   }
+  if (!exState.parallelBlockStates) exState.parallelBlockStates = new Map()
 
   const { x: curX, y: curY } = position
 
   const evalCond = (cond: ExitCondition): boolean => {
     if (cond.type === "NONE")              return false
+    if (cond.type === "ON_DEATH")          return isDead
+    if (cond.type === "SPOT_FINAL") {
+      if (!dfConfig?.destX || !dfConfig?.destY) return false
+      return curX === dfConfig.destX && curY === dfConfig.destY
+    }
     if (cond.type === "COORDINATES_EXACT")     return curX === (cond.x ?? 0) && curY === (cond.y ?? 0)
     if (cond.type === "COORDINATES_TOLERANCE") {
       const tol = cond.tolerance ?? 0
@@ -546,6 +553,61 @@ async function handleCustomMacroTick(
       }
     }
   }
+  // Coleta templates dos triggers dos parallel blocks
+  for (const pb of (macro.parallelBlocks ?? [])) {
+    if ((pb.trigger.type === "TEMPLATE_FOUND" || pb.trigger.type === "TEMPLATE_NOT_FOUND") && pb.trigger.templateName) {
+      if (!ct.find((t) => t.name === pb.trigger.templateName)) ct.push({ name: pb.trigger.templateName, region: pb.trigger.region })
+    }
+  }
+
+  // ── Parallel blocks — avaliados a cada tick, independente do fluxo principal ─
+  for (const pb of (macro.parallelBlocks ?? [])) {
+    let pbs = exState.parallelBlockStates.get(pb.id)
+    if (!pbs) { pbs = { triggered: false, sectionIndex: 0, actionsEmitted: false }; exState.parallelBlockStates.set(pb.id, pbs) }
+
+    // Reseta cooldown quando a condição volta a ser falsa (ex: personagem ressuscitou)
+    if (pbs.onCompleteDone && !evalCond(pb.trigger)) pbs.onCompleteDone = false
+
+    // Dispara se condição satisfeita e não em cooldown
+    if (!pbs.triggered && !pbs.onCompleteDone && evalCond(pb.trigger)) {
+      pbs.triggered = true; pbs.sectionIndex = 0; pbs.actionsEmitted = false
+      console.log(`[macro:${macroId}] ↯ parallelBlock "${pb.name}" triggered`)
+      macroExecStates.set(characterId, exState)
+    }
+
+    if (!pbs.triggered) continue
+
+    const pbSections = (pb.sections ?? []).filter((s) => s.type === "actions") as Extract<ExecSection, {type:"actions"}>[]
+
+    if (pbs.sectionIndex < pbSections.length) {
+      const sec = pbSections[pbs.sectionIndex]
+      if (!pbs.actionsEmitted && sec.actions.length > 0) {
+        pbs.actionsEmitted = true; macroExecStates.set(characterId, exState)
+        return obj(`parallel-${pb.id}-${sec.id}`, "EXECUTE_ACTIONS", { actions: sec.actions })
+      }
+      pbs.sectionIndex++; pbs.actionsEmitted = false; macroExecStates.set(characterId, exState)
+      if (pbs.sectionIndex < pbSections.length) return idle()
+    }
+
+    // Todas as seções concluídas → onComplete
+    if (pbs.sectionIndex >= pbSections.length && pbs.triggered) {
+      console.log(`[macro:${macroId}] ↯ parallelBlock "${pb.name}" complete`)
+      if (pb.onComplete?.clearMainFlow) exState.activeBlocks.clear()
+      if (pb.onComplete?.startBlockId) {
+        const nb = macro.execBlocks.find((b) => b.id === pb.onComplete!.startBlockId)
+        if (nb && !exState.activeBlocks.has(pb.onComplete.startBlockId)) {
+          exState.activeBlocks.set(pb.onComplete.startBlockId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
+          exState.startupDone = true
+          console.log(`[macro:${macroId}] ↯ restart → "${nb.name}"`)
+        }
+      }
+      pbs.triggered = false; pbs.sectionIndex = 0; pbs.actionsEmitted = false; pbs.onCompleteDone = true
+      macroExecStates.set(characterId, exState)
+    }
+  }
+
+  // Enquanto morto e parallel blocks já agiram, aguarda respawn sem processar fluxo principal
+  if (isDead) { macroExecStates.set(characterId, exState); return idle() }
 
   console.log(`[macro] blocks=${exState.activeBlocks.size} pos=(${curX},${curY}) activeIds=[${[...exState.activeBlocks.keys()].map(id => macro.execBlocks.find(b=>b.id===id)?.name ?? id).join(",")}]`)
 
