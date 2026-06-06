@@ -4,6 +4,13 @@ import { Hono } from "hono"
 import { cors } from "hono/cors"
 import { logger } from "hono/logger"
 
+process.on("uncaughtException", (err) => {
+  console.error("[FATAL] uncaughtException:", err)
+})
+process.on("unhandledRejection", (reason) => {
+  console.error("[FATAL] unhandledRejection:", reason)
+})
+
 import authRoutes      from "./routes/auth"
 import agentRoutes     from "./routes/agent"
 import characterRoutes from "./routes/characters"
