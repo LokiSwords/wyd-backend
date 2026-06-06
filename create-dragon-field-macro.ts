@@ -53,10 +53,10 @@ async function main(): Promise<void> {
   }
 
   // ── 4. Gera IDs dos blocos de execução ──────────────────────────────────────
-  const idInit     = randomUUID()
-  const idRota     = randomUUID()
-  const idLigar    = randomUUID()
-  const idDesligar = randomUUID()
+  const idInit  = randomUUID()
+  const idRota  = randomUUID()
+  const idLigar = randomUUID()
+  const idParallelDeath = randomUUID()
 
   // ── 5. Monta blocos de execução ─────────────────────────────────────────────
 
@@ -94,7 +94,7 @@ async function main(): Promise<void> {
     ],
   }
 
-  // Bloco 3: Ligar Macro (ações de ligar) — roda uma vez → loop/idle (usuário define próximo)
+  // Bloco 3: Ligar Macro (ações de ligar) — roda uma vez → para (macro de farm ativo)
   const blocoLigar = {
     id:   idLigar,
     name: "Ligar Macro",
@@ -105,34 +105,30 @@ async function main(): Promise<void> {
       {
         id:           randomUUID(),
         type:         "NONE",
-        nextBlockIds: [],  // parar após ligar — usuário pode configurar próximo bloco
+        nextBlockIds: [],  // para após ligar — parallel block cuida da morte
       },
     ],
   }
 
-  // Bloco 4: Desligar Macro (ao morrer, antes de voltar) → volta para Rota
-  const blocoDesligar = {
-    id:   idDesligar,
-    name: "Desligar Macro",
+  // Parallel block: detecta morte a cada tick → desliga macro → reinicia Rota
+  const parallelDeath = {
+    id:   idParallelDeath,
+    name: "Morte → Reiniciar Rota",
+    trigger: { id: randomUUID(), type: "ON_DEATH", nextBlockIds: [] },
     sections: route.desligarMacro?.length
       ? [{ id: randomUUID(), type: "actions", actions: route.desligarMacro }]
       : [],
-    exitConditions: [
-      {
-        id:           randomUUID(),
-        type:         "NONE",
-        nextBlockIds: [idRota],  // após desligar, volta para a rota
-      },
-    ],
+    onComplete: { clearMainFlow: true, startBlockId: idRota },
   }
 
   // ── 6. Macro completo ────────────────────────────────────────────────────────
   const macroId = randomUUID()
   const macro = {
-    id:           macroId,
-    name:         "Dragon Field",
-    globalBlocks: [globalBlock],
-    execBlocks:   [blocoInit, blocoRota, blocoLigar, blocoDesligar],
+    id:             macroId,
+    name:           "Dragon Field",
+    globalBlocks:   [globalBlock],
+    execBlocks:     [blocoInit, blocoRota, blocoLigar],
+    parallelBlocks: [parallelDeath],
   }
 
   // ── 7. Salva no banco ────────────────────────────────────────────────────────
@@ -146,8 +142,8 @@ async function main(): Promise<void> {
   console.log("  Blocos:")
   console.log(`  1. Inicialização (startup) → Rota`)
   console.log(`  2. Rota (waypoints) → Ligar Macro [ao chegar em (${cfg.destX}, ${cfg.destY})]`)
-  console.log(`  3. Ligar Macro → parar (configure o próximo bloco no editor)`)
-  console.log(`  4. Desligar Macro → Rota`)
+  console.log(`  3. Ligar Macro → para (macro de farm ativo)`)
+  console.log(`  ↯ Parallel: "Morte → Reiniciar Rota" (ON_DEATH → desligar → Rota)`)
   console.log("\n  Abra Automações > Macros para ver o macro criado.")
 
   await client.end()
