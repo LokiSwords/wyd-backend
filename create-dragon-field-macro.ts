@@ -114,7 +114,7 @@ async function main(): Promise<void> {
   const parallelDeath = {
     id:   idParallelDeath,
     name: "Morte → Reiniciar Rota",
-    trigger: { id: randomUUID(), type: "ON_DEATH", nextBlockIds: [] },
+    trigger: { id: randomUUID(), type: "TEMPLATE_FOUND", nextBlockIds: [] },
     sections: route.desligarMacro?.length
       ? [{ id: randomUUID(), type: "actions", actions: route.desligarMacro }]
       : [],
@@ -143,7 +143,7 @@ async function main(): Promise<void> {
   console.log(`  1. Inicialização (startup) → Rota`)
   console.log(`  2. Rota (waypoints) → Ligar Macro [ao chegar em (${cfg.destX}, ${cfg.destY})]`)
   console.log(`  3. Ligar Macro → para (macro de farm ativo)`)
-  console.log(`  ↯ Parallel: "Morte → Reiniciar Rota" (ON_DEATH → desligar → Rota)`)
+  console.log(`  ↯ Parallel: "Morte → Reiniciar Rota" (TEMPLATE_FOUND → desligar → Rota)`)
   console.log("\n  Abra Automações > Macros para ver o macro criado.")
 
   await client.end()

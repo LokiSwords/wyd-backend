@@ -12,7 +12,6 @@ app.use("*", authMiddleware)
 
 export type ExitConditionType =
   | "NONE"
-  | "ON_DEATH"
   | "SPOT_FINAL"
   | "COORDINATES_EXACT"
   | "COORDINATES_TOLERANCE"
@@ -162,6 +161,7 @@ app.put("/:id", async (c) => {
     execBlocks:     body.execBlocks     ?? (existing as any).execBlocks     ?? [],
     parallelBlocks: body.parallelBlocks ?? (existing as any).parallelBlocks ?? [],
   }
+
   await db
     .update(macroConfigs)
     .set({ config: updated as object, updatedAt: new Date() })

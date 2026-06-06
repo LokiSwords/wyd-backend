@@ -142,7 +142,7 @@ const STOP_RUN_ACTIONS: DirectionAction[] = [
 
 // ── Máquina de estados para macros customizados ───────────────────────────────
 
-type ExitConditionType = "NONE" | "ON_DEATH" | "SPOT_FINAL" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND"
+type ExitConditionType = "NONE" | "SPOT_FINAL" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND"
 
 interface ExitCondition {
   id:            string
@@ -205,7 +205,8 @@ interface ParallelBlockState {
   triggered:       boolean
   sectionIndex:    number
   actionsEmitted:  boolean
-  onCompleteDone?: boolean  // impede re-disparo enquanto condição ainda é verdadeira
+  onCompleteDone?: boolean
+  lastCheckedAt?:  number  // timestamp da última avaliação do trigger
 }
 
 interface MacroExecState {
@@ -527,7 +528,6 @@ async function handleCustomMacroTick(
 
   const evalCond = (cond: ExitCondition): boolean => {
     if (cond.type === "NONE")              return false
-    if (cond.type === "ON_DEATH")          return isDead
     if (cond.type === "SPOT_FINAL") {
       if (!dfConfig?.destX || !dfConfig?.destY) return false
       return curX === dfConfig.destX && curY === dfConfig.destY
@@ -561,15 +561,22 @@ async function handleCustomMacroTick(
   }
 
   // ── Parallel blocks — avaliados a cada tick, independente do fluxo principal ─
+  console.log(`[macro:${macroId}] parallelBlocks count=${(macro.parallelBlocks ?? []).length}`)
   for (const pb of (macro.parallelBlocks ?? [])) {
     let pbs = exState.parallelBlockStates.get(pb.id)
     if (!pbs) { pbs = { triggered: false, sectionIndex: 0, actionsEmitted: false }; exState.parallelBlockStates.set(pb.id, pbs) }
 
+    const now = Date.now()
+    const elapsed = pbs.lastCheckedAt != null ? now - pbs.lastCheckedAt : null
+    pbs.lastCheckedAt = now
+    const condResult = evalCond(pb.trigger)
+    console.log(`[parallel:${pb.name}] triggerType=${pb.trigger.type} template=${pb.trigger.templateName ?? "(none)"} evalCond=${condResult} triggered=${pbs.triggered} onCompleteDone=${pbs.onCompleteDone ?? false} interval=${elapsed != null ? elapsed + "ms" : "first"}`)
+
     // Reseta cooldown quando a condição volta a ser falsa (ex: personagem ressuscitou)
-    if (pbs.onCompleteDone && !evalCond(pb.trigger)) pbs.onCompleteDone = false
+    if (pbs.onCompleteDone && !condResult) pbs.onCompleteDone = false
 
     // Dispara se condição satisfeita e não em cooldown
-    if (!pbs.triggered && !pbs.onCompleteDone && evalCond(pb.trigger)) {
+    if (!pbs.triggered && !pbs.onCompleteDone && condResult) {
       pbs.triggered = true; pbs.sectionIndex = 0; pbs.actionsEmitted = false
       console.log(`[macro:${macroId}] ↯ parallelBlock "${pb.name}" triggered`)
       macroExecStates.set(characterId, exState)
@@ -578,11 +585,14 @@ async function handleCustomMacroTick(
     if (!pbs.triggered) continue
 
     const pbSections = (pb.sections ?? []).filter((s) => s.type === "actions") as Extract<ExecSection, {type:"actions"}>[]
+    console.log(`[parallel:${pb.name}] sections total=${pb.sections?.length ?? 0} actionsType=${pbSections.length} sectionIndex=${pbs.sectionIndex} actionsEmitted=${pbs.actionsEmitted}`)
+    pbSections.forEach((s, i) => console.log(`[parallel:${pb.name}]   section[${i}] actions=${s.actions.length}`))
 
     if (pbs.sectionIndex < pbSections.length) {
       const sec = pbSections[pbs.sectionIndex]
       if (!pbs.actionsEmitted && sec.actions.length > 0) {
         pbs.actionsEmitted = true; macroExecStates.set(characterId, exState)
+        console.log(`[parallel:${pb.name}] → EXECUTE_ACTIONS section=${pbs.sectionIndex} actions=${sec.actions.length}`)
         return obj(`parallel-${pb.id}-${sec.id}`, "EXECUTE_ACTIONS", { actions: sec.actions })
       }
       pbs.sectionIndex++; pbs.actionsEmitted = false; macroExecStates.set(characterId, exState)
