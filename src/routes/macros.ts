@@ -145,6 +145,7 @@ app.put("/:id", async (c) => {
   const id   = c.req.param("id")
   const body = await c.req.json<{
     name?:           string
+    macroCategory?:  string
     globalBlocks?:   object[]
     execBlocks?:     object[]
     parallelBlocks?: object[]
@@ -156,7 +157,8 @@ app.put("/:id", async (c) => {
 
   const updated = {
     ...existing,
-    name:           body.name           ?? existing.name,
+    name:           body.name                                                              ?? existing.name,
+    macroCategory:  (body.macroCategory ?? existing.macroCategory ?? "CUSTOM") as MacroCategory,
     globalBlocks:   body.globalBlocks   ?? (existing as any).globalBlocks   ?? [],
     execBlocks:     body.execBlocks     ?? (existing as any).execBlocks     ?? [],
     parallelBlocks: body.parallelBlocks ?? (existing as any).parallelBlocks ?? [],
