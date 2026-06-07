@@ -20,7 +20,7 @@ import adminRoutes                             from "./routes/admin"
 import { templateRoutes, adminTemplateRoutes } from "./routes/templates"
 import { db }          from "./db"
 import { activeSessions, passwordResetCodes } from "./db/schema"
-import { lt }          from "drizzle-orm"
+import { lt, sql }     from "drizzle-orm"
 
 const app = new Hono()
 
@@ -31,11 +31,11 @@ app.use("*", logger((str) =>
 app.use("*", secureHeaders())
 app.use("*", bodyLimit({ maxSize: 512 * 1024 })) // 512 KB máximo por request
 
-// Origens permitidas: Electron (app://) + localhost (dev) + ALLOWED_ORIGINS env var
+// Origens permitidas: Electron (app://) + localhost apenas em dev + ALLOWED_ORIGINS env var
+const isDev = process.env.NODE_ENV !== "production"
 const ALLOWED_ORIGINS = [
   "app://.",          // Electron renderer (produção)
-  "http://localhost:5173", // Vite dev server
-  "http://localhost:3000",
+  ...(isDev ? ["http://localhost:5173", "http://localhost:3000"] : []),
   ...(process.env.ALLOWED_ORIGINS?.split(",").map((o) => o.trim()).filter(Boolean) ?? []),
 ]
 app.use("*", cors({
@@ -49,7 +49,14 @@ app.use("*", cors({
   },
 }))
 
-app.get("/health", (c) => c.json({ ok: true }))
+app.get("/health", async (c) => {
+  try {
+    await db.execute(sql`SELECT 1`)
+    return c.json({ ok: true })
+  } catch (e) {
+    return c.json({ ok: false, error: "database unavailable" }, 503)
+  }
+})
 
 app.route("/auth",            authRoutes)
 app.route("/agent",           agentRoutes)
@@ -60,8 +67,8 @@ app.route("/admin/templates", adminTemplateRoutes)
 
 const port = Number(process.env.PORT ?? 3000)
 
-serve({ fetch: app.fetch, port }, () => {
-  console.log(`Backend rodando em http://localhost:${port}`)
+const server = serve({ fetch: app.fetch, port }, () => {
+  console.log(`[server] Rodando na porta ${port} (NODE_ENV=${process.env.NODE_ENV ?? "development"})`)
 })
 
 // Limpeza periódica de sessões e reset codes expirados (a cada 60s)
@@ -72,3 +79,17 @@ setInterval(async () => {
     db.delete(passwordResetCodes).where(lt(passwordResetCodes.expiresAt, now)).catch(() => {}),
   ])
 }, 60_000).unref()
+
+// Graceful shutdown — Railway envia SIGTERM antes de derrubar o container
+function shutdown(signal: string): void {
+  console.log(`[server] ${signal} recebido, encerrando...`)
+  server.close(() => {
+    console.log("[server] Servidor encerrado.")
+    process.exit(0)
+  })
+  // Força saída após 10s se conexões não fecharem
+  setTimeout(() => process.exit(1), 10_000).unref()
+}
+
+process.on("SIGTERM", () => shutdown("SIGTERM"))
+process.on("SIGINT",  () => shutdown("SIGINT"))

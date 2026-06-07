@@ -8,7 +8,9 @@ import { fileURLToPath }    from "url"
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const migrationsFolder = resolve(__dirname, "../../drizzle")
 
-const sql = postgres(process.env.DATABASE_URL!, { max: 1 })
+if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL é obrigatória")
+
+const sql = postgres(process.env.DATABASE_URL, { max: 1 })
 const db  = drizzle(sql)
 
 console.log("[migrate] Aplicando migrations de:", migrationsFolder)
