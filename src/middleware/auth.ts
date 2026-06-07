@@ -1,12 +1,12 @@
 import { createMiddleware } from "hono/factory"
 import { eq, and } from "drizzle-orm"
 import { db } from "../db"
-import { licenses, characters } from "../db/schema"
-import type { Character, License } from "../db/schema"
+import { licenses } from "../db/schema"
+import type { License } from "../db/schema"
 
 export type AuthContext = {
-  license:   License
-  character: Character
+  license:    License
+  instanceId: string
   isSysAdmin: boolean
 }
 
@@ -17,20 +17,17 @@ declare module "hono" {
 }
 
 export const authMiddleware = createMiddleware(async (c, next) => {
-  const authHeader   = c.req.header("Authorization")
-  const characterName = c.req.header("X-Character")
+  const authHeader = c.req.header("Authorization")
+  const instanceId = c.req.header("X-Instance-ID")
 
-  if (!authHeader?.startsWith("Bearer ") || !characterName) {
+  if (!authHeader?.startsWith("Bearer ") || !instanceId || instanceId.length > 100) {
     return c.json({ error: "Não autorizado." }, 401)
   }
 
   const token = authHeader.slice(7)
 
   const license = await db.query.licenses.findFirst({
-    where: and(
-      eq(licenses.token, token),
-      eq(licenses.active, true),
-    ),
+    where: and(eq(licenses.token, token), eq(licenses.active, true)),
   })
 
   if (!license) {
@@ -41,18 +38,6 @@ export const authMiddleware = createMiddleware(async (c, next) => {
     return c.json({ error: "Licença expirada." }, 401)
   }
 
-  const character = await db.query.characters.findFirst({
-    where: and(
-      eq(characters.licenseId, license.id),
-      eq(characters.nickname, characterName),
-      eq(characters.active, true),
-    ),
-  })
-
-  if (!character) {
-    return c.json({ error: "Personagem não encontrado nesta licença." }, 403)
-  }
-
-  c.set("auth", { license, character, isSysAdmin: license.isSysAdmin })
+  c.set("auth", { license, instanceId, isSysAdmin: license.isSysAdmin })
   await next()
 })
