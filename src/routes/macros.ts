@@ -1,9 +1,10 @@
-import { Hono }                 from "hono"
-import { eq, and, like }        from "drizzle-orm"
-import { randomUUID }           from "crypto"
-import { db }                   from "../db"
-import { macroConfigs }         from "../db/schema"
-import { authMiddleware }       from "../middleware/auth"
+import { Hono }           from "hono"
+import { eq, isNull, notInArray, or } from "drizzle-orm"
+import { randomUUID }     from "crypto"
+import { z }              from "zod"
+import { db }             from "../db"
+import { macros }         from "../db/schema"
+import { authMiddleware } from "../middleware/auth"
 
 const app = new Hono()
 app.use("*", authMiddleware)
@@ -26,7 +27,7 @@ export interface ExitCondition {
   tolerance?:    number
   templateName?: string
   region?:       { x: number; y: number; w: number; h: number }
-  nextBlockId:   string | null  // null = parar o macro
+  nextBlockId:   string | null
 }
 
 export interface ParallelBlock {
@@ -37,155 +38,155 @@ export interface ParallelBlock {
   onComplete?: { clearMainFlow?: boolean; startBlockId?: string }
 }
 
-export interface MacroBlock {
-  id:             string
-  name:           string
-  actions:        object[]
-  waypoints:      object[]
-  exitConditions: ExitCondition[]
-}
-
-export interface DirectionalConfig {
-  xPlus:  { clickPoint: { x: number; y: number }; actions: object[] }
-  xMinus: { clickPoint: { x: number; y: number }; actions: object[] }
-  yPlus:  { clickPoint: { x: number; y: number }; actions: object[] }
-  yMinus: { clickPoint: { x: number; y: number }; actions: object[] }
-}
-
-export type MacroCategory = "DRAGON_FIELD" | "CUSTOM"
-
 export interface CustomMacro {
-  id:                 string
-  name:               string
-  macroCategory?:     MacroCategory
-  // novo modelo (blocos tipados)
-  globalBlocks?:      object[]
-  execBlocks?:        object[]
-  parallelBlocks?:    ParallelBlock[]
-  // modelo legado
-  blocks?:            MacroBlock[]
-  directionalClicks?:  { xPlus: { x: number; y: number }; xMinus: { x: number; y: number }; yPlus: { x: number; y: number }; yMinus: { x: number; y: number } }
-  directionalActions?: { xPlus: object[]; xMinus: object[]; yPlus: object[]; yMinus: object[] }
-  startupActions?:    object[]
-  ligarMacro?:        object[]
-  desligarMacro?:     object[]
+  id:              string
+  name:            string
+  macroCategory?:  string
+  globalBlocks?:   object[]
+  execBlocks?:     object[]
+  parallelBlocks?: ParallelBlock[]
+  blocks?:         object[]
 }
 
-const MACRO_TYPE_PREFIX = "CUSTOM:"
+// Telas de sistema — não aparecem na listagem de macros
+const SYSTEM_SCREENS = ["DRAGON_FIELD_CONFIG", "DRAGON_FIELD_ROUTE"]
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
+// ── GET /macros — lista macros (exclui configs de sistema) ────────────────────
 
-async function getMacro(characterId: string, macroId: string): Promise<CustomMacro | null> {
-  const rows = await db
-    .select()
-    .from(macroConfigs)
-    .where(and(
-      eq(macroConfigs.characterId, characterId),
-      eq(macroConfigs.macroType, `${MACRO_TYPE_PREFIX}${macroId}`),
-    ))
-    .limit(1)
-  if (!rows[0]) return null
-  return rows[0].config as CustomMacro
-}
-
-// ── Rotas ────────────────────────────────────────────────────────────────────
-
-// GET /macros — lista todos os macros do personagem
 app.get("/", async (c) => {
-  const { character } = c.get("auth")
   const rows = await db
     .select()
-    .from(macroConfigs)
-    .where(and(
-      eq(macroConfigs.characterId, character.id),
-      like(macroConfigs.macroType, `${MACRO_TYPE_PREFIX}%`),
-    ))
-  const macros = rows.map((r) => {
+    .from(macros)
+    .where(or(isNull(macros.screen), notInArray(macros.screen, SYSTEM_SCREENS)))
+    .orderBy(macros.createdAt)
+
+  const list = rows.map((r) => {
     const cfg = r.config as CustomMacro
-    return { id: cfg.id, name: cfg.name, macroCategory: cfg.macroCategory ?? "CUSTOM", blockCount: cfg.execBlocks?.length ?? cfg.blocks?.length ?? 0, updatedAt: r.updatedAt }
+    return {
+      id:            r.id,
+      name:          r.name,
+      screen:        r.screen,
+      macroCategory: cfg.macroCategory ?? "CUSTOM",
+      blockCount:    cfg.execBlocks?.length ?? cfg.blocks?.length ?? 0,
+      updatedAt:     r.updatedAt,
+    }
   })
-  return c.json(macros)
+  return c.json(list)
 })
 
-// GET /macros/:id — retorna macro completo
+// ── GET /macros/screen/:screen — busca macro pelo campo screen (inclui system screens) ──
+
+app.get("/screen/:screen", async (c) => {
+  const row = await db.query.macros.findFirst({ where: eq(macros.screen, c.req.param("screen")) })
+  if (!row) return c.json({ error: "Macro não encontrado para esta tela." }, 404)
+  return c.json({ id: row.id, name: row.name, screen: row.screen, config: row.config, updatedAt: row.updatedAt })
+})
+
+// ── GET /macros/:id ───────────────────────────────────────────────────────────
+
 app.get("/:id", async (c) => {
-  const { character } = c.get("auth")
-  const macro = await getMacro(character.id, c.req.param("id"))
-  if (!macro) return c.json({ error: "Macro não encontrado." }, 404)
-  return c.json(macro)
+  const row = await db.query.macros.findFirst({ where: eq(macros.id, c.req.param("id")) })
+  if (!row) return c.json({ error: "Macro não encontrado." }, 404)
+  return c.json({ ...row.config as object, _screen: row.screen })
 })
 
-// POST /macros — cria novo macro
+// ── POST /macros — cria novo macro ────────────────────────────────────────────
+
 app.post("/", async (c) => {
-  const { character } = c.get("auth")
-  const { name, macroCategory } = await c.req.json<{ name: string; macroCategory?: MacroCategory }>()
+  const { name, macroCategory } = await c.req.json<{ name: string; macroCategory?: string }>()
   if (!name?.trim()) return c.json({ error: "Nome obrigatório." }, 400)
 
-  const id: string = randomUUID()
+  const id = randomUUID()
   const macro: CustomMacro = {
     id,
     name:          name.trim(),
     macroCategory: macroCategory ?? "CUSTOM",
-    blocks:        [],
     globalBlocks:  [],
     execBlocks:    [],
-  } as unknown as CustomMacro
+    parallelBlocks: [],
+  }
 
-  await db.insert(macroConfigs).values({
-    characterId: character.id,
-    macroType:   `${MACRO_TYPE_PREFIX}${id}`,
-    config:      macro as object,
-  })
-  return c.json(macro, 201)
+  const [row] = await db.insert(macros).values({
+    name:   name.trim(),
+    screen: null,
+    config: macro as object,
+  }).returning()
+
+  return c.json({ ...macro, _id: row.id }, 201)
 })
 
-// PUT /macros/:id — atualiza macro completo
+// ── PUT /macros/:id — atualiza config do macro ────────────────────────────────
+
 app.put("/:id", async (c) => {
-  const { character } = c.get("auth")
-  const id   = c.req.param("id")
+  const row = await db.query.macros.findFirst({ where: eq(macros.id, c.req.param("id")) })
+  if (!row) return c.json({ error: "Macro não encontrado." }, 404)
+
   const body = await c.req.json<{
     name?:           string
     macroCategory?:  string
     globalBlocks?:   object[]
     execBlocks?:     object[]
     parallelBlocks?: object[]
-    blocks?:         object[]   // campo legado, ignorado
+    blocks?:         object[]
   }>()
 
-  const existing = await getMacro(character.id, id)
-  if (!existing) return c.json({ error: "Macro não encontrado." }, 404)
-
-  const updated = {
+  const existing = row.config as CustomMacro
+  const updated  = {
     ...existing,
-    name:           body.name                                                              ?? existing.name,
-    macroCategory:  (body.macroCategory ?? existing.macroCategory ?? "CUSTOM") as MacroCategory,
-    globalBlocks:   body.globalBlocks   ?? (existing as any).globalBlocks   ?? [],
-    execBlocks:     body.execBlocks     ?? (existing as any).execBlocks     ?? [],
-    parallelBlocks: body.parallelBlocks ?? (existing as any).parallelBlocks ?? [],
+    name:           body.name           ?? existing.name,
+    macroCategory:  body.macroCategory  ?? existing.macroCategory ?? "CUSTOM",
+    globalBlocks:   body.globalBlocks   ?? existing.globalBlocks  ?? [],
+    execBlocks:     body.execBlocks     ?? existing.execBlocks    ?? [],
+    parallelBlocks: body.parallelBlocks ?? existing.parallelBlocks ?? [],
   }
 
-  await db
-    .update(macroConfigs)
-    .set({ config: updated as object, updatedAt: new Date() })
-    .where(and(
-      eq(macroConfigs.characterId, character.id),
-      eq(macroConfigs.macroType, `${MACRO_TYPE_PREFIX}${id}`),
-    ))
-  return c.json(updated)
+  const [saved] = await db.update(macros)
+    .set({ name: updated.name, config: updated as object, updatedAt: new Date() })
+    .where(eq(macros.id, c.req.param("id")))
+    .returning()
+
+  return c.json({ ...updated, _screen: saved.screen })
 })
 
-// DELETE /macros/:id — remove macro
-app.delete("/:id", async (c) => {
-  const { character } = c.get("auth")
+// ── PUT /macros/:id/screen — vincula macro a uma tela (swap automático) ───────
+
+app.put("/:id/screen", async (c) => {
+  const { screen } = await c.req.json<{ screen: string | null }>()
   const id = c.req.param("id")
-  await db
-    .delete(macroConfigs)
-    .where(and(
-      eq(macroConfigs.characterId, character.id),
-      eq(macroConfigs.macroType, `${MACRO_TYPE_PREFIX}${id}`),
-    ))
+
+  const row = await db.query.macros.findFirst({ where: eq(macros.id, id) })
+  if (!row) return c.json({ error: "Macro não encontrado." }, 404)
+
+  await db.transaction(async (tx) => {
+    // Remove vínculo de qualquer outro macro que já tenha esta tela
+    if (screen) {
+      await tx.update(macros).set({ screen: null }).where(eq(macros.screen, screen))
+    }
+    await tx.update(macros).set({ screen: screen ?? null, updatedAt: new Date() }).where(eq(macros.id, id))
+  })
+
+  return c.json({ ok: true, id, screen })
+})
+
+// ── PATCH /macros/:id/config — merge parcial no campo config (sem validar shape) ──
+
+app.patch("/:id/config", async (c) => {
+  const row = await db.query.macros.findFirst({ where: eq(macros.id, c.req.param("id")) })
+  if (!row) return c.json({ error: "Macro não encontrado." }, 404)
+
+  const patch   = await c.req.json<Record<string, unknown>>()
+  const updated = { ...(row.config as Record<string, unknown>), ...patch }
+
+  await db.update(macros).set({ config: updated, updatedAt: new Date() }).where(eq(macros.id, c.req.param("id")))
+  return c.json({ ok: true })
+})
+
+// ── DELETE /macros/:id ────────────────────────────────────────────────────────
+
+app.delete("/:id", async (c) => {
+  await db.delete(macros).where(eq(macros.id, c.req.param("id")))
   return c.json({ ok: true })
 })
 
 export default app
-export { getMacro, MACRO_TYPE_PREFIX }
+export { SYSTEM_SCREENS }

@@ -2,15 +2,25 @@ import { Hono }   from "hono"
 import { eq }     from "drizzle-orm"
 import bcrypt     from "bcrypt"
 import nodemailer from "nodemailer"
+import { z }      from "zod"
 import { db }     from "../db"
 import { licenses } from "../db/schema"
 import { adminAuthMiddleware, signAdminToken, verifyAdminCredentials } from "../middleware/adminAuth"
 import { generatePassword } from "./auth"
+import { authRateLimiter } from "../middleware/rateLimiter"
+
+const LicenseFieldsSchema = z.object({
+  ownerEmail:   z.string().email("Email inválido.").optional().nullable(),
+  maxInstances: z.number().int().min(1).max(50).optional(),
+  durationDays: z.number().int().min(1).max(3650).optional(),
+  isSysAdmin:   z.boolean().optional(),
+  active:       z.boolean().optional(),
+})
 
 const app = new Hono()
 
 // POST /admin/auth — login com credenciais de env, retorna JWT
-app.post("/auth", async (c) => {
+app.post("/auth", authRateLimiter, async (c) => {
   const { username, password } = await c.req.json<{ username: string; password: string }>()
 
   if (!verifyAdminCredentials(username, password)) {
@@ -31,12 +41,10 @@ app.get("/licenses", async (c) => {
 
 // POST /admin/licenses — cria nova licença com senha gerada automaticamente
 app.post("/licenses", async (c) => {
-  const body = await c.req.json<{
-    ownerEmail?:   string
-    maxInstances?: number
-    durationDays?: number
-    isSysAdmin?:   boolean
-  }>()
+  const raw    = await c.req.json().catch(() => null)
+  const parsed = LicenseFieldsSchema.safeParse(raw)
+  if (!parsed.success) return c.json({ error: "Dados inválidos.", details: parsed.error.flatten() }, 400)
+  const body = parsed.data
 
   const durationDays = body.durationDays ?? 30
   const expiresAt    = new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000)
@@ -65,14 +73,11 @@ app.post("/licenses", async (c) => {
 
 // PATCH /admin/licenses/:id — edita campos da licença
 app.patch("/licenses/:id", async (c) => {
-  const id   = c.req.param("id")
-  const body = await c.req.json<{
-    maxInstances?: number
-    durationDays?: number
-    active?:       boolean
-    isSysAdmin?:   boolean
-    ownerEmail?:   string
-  }>()
+  const id     = c.req.param("id")
+  const raw    = await c.req.json().catch(() => null)
+  const parsed = LicenseFieldsSchema.safeParse(raw)
+  if (!parsed.success) return c.json({ error: "Dados inválidos.", details: parsed.error.flatten() }, 400)
+  const body = parsed.data
 
   const existing = await db.query.licenses.findFirst({ where: eq(licenses.id, id) })
   if (!existing) return c.json({ error: "Licença não encontrada." }, 404)
@@ -94,8 +99,11 @@ app.patch("/licenses/:id", async (c) => {
 
 // POST /admin/licenses/:id/renew — renova licença (reseta createdAt + recalcula expiresAt)
 app.post("/licenses/:id/renew", async (c) => {
-  const id   = c.req.param("id")
-  const body = await c.req.json<{ durationDays?: number }>().catch(() => ({} as { durationDays?: number }))
+  const id     = c.req.param("id")
+  const raw    = await c.req.json().catch(() => ({}))
+  const parsed = z.object({ durationDays: z.number().int().min(1).max(3650).optional() }).safeParse(raw)
+  if (!parsed.success) return c.json({ error: "Dados inválidos.", details: parsed.error.flatten() }, 400)
+  const body = parsed.data
   const now  = new Date()
 
   const existing = await db.query.licenses.findFirst({ where: eq(licenses.id, id) })
@@ -215,6 +223,43 @@ export async function sendLicenseEmail(
     return true
   } catch (err) {
     console.error("[email] Falha ao enviar para", to, err)
+    return false
+  }
+}
+
+export async function sendResetCodeEmail(to: string, code: string): Promise<boolean> {
+  if (!process.env.SMTP_HOST || !process.env.SMTP_USER) {
+    console.warn("[email] SMTP não configurado — código de reset não enviado para", to)
+    return false
+  }
+
+  try {
+    const transporter = nodemailer.createTransport({
+      host:   process.env.SMTP_HOST,
+      port:   Number(process.env.SMTP_PORT ?? 587),
+      secure: process.env.SMTP_PORT === "465",
+      auth:   { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+    })
+
+    await transporter.sendMail({
+      from:    process.env.SMTP_FROM ?? process.env.SMTP_USER,
+      to,
+      subject: "Código de verificação WYD Automation",
+      text:    [
+        "Olá!",
+        "",
+        "Seu código de verificação para redefinir a senha é:",
+        "",
+        `  ${code}`,
+        "",
+        "Este código expira em 15 minutos.",
+        "Se você não solicitou a redefinição, ignore este email.",
+      ].join("\n"),
+    })
+
+    return true
+  } catch (err) {
+    console.error("[email] Falha ao enviar código de reset para", to, err)
     return false
   }
 }
