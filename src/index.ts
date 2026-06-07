@@ -15,6 +15,7 @@ import authRoutes      from "./routes/auth"
 import agentRoutes     from "./routes/agent"
 import characterRoutes from "./routes/characters"
 import macrosRoutes    from "./routes/macros"
+import adminRoutes     from "./routes/admin"
 
 const app = new Hono()
 
@@ -27,6 +28,7 @@ app.route("/auth",       authRoutes)
 app.route("/agent",      agentRoutes)
 app.route("/characters", characterRoutes)
 app.route("/macros",     macrosRoutes)
+app.route("/admin",      adminRoutes)
 
 const port = Number(process.env.PORT ?? 3000)
 

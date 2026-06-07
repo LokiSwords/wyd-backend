@@ -1,11 +1,23 @@
 import { pgTable, uuid, text, boolean, integer, timestamp, jsonb } from "drizzle-orm/pg-core"
 
 export const licenses = pgTable("licenses", {
+  id:           uuid("id").primaryKey().defaultRandom(),
+  token:        text("token").notNull().unique(),
+  expiresAt:    timestamp("expires_at"),
+  durationDays: integer("duration_days").notNull().default(30),
+  maxInstances: integer("max_instances").notNull().default(1),
+  ownerEmail:   text("owner_email"),
+  passwordHash: text("password_hash"),
+  isSysAdmin:   boolean("is_sys_admin").notNull().default(false),
+  active:       boolean("active").notNull().default(true),
+  createdAt:    timestamp("created_at").notNull().defaultNow(),
+})
+
+export const activeSessions = pgTable("active_sessions", {
   id:            uuid("id").primaryKey().defaultRandom(),
-  token:         text("token").notNull().unique(),
-  expiresAt:     timestamp("expires_at"),
-  maxCharacters: integer("max_characters").notNull().default(1),
-  active:        boolean("active").notNull().default(true),
+  licenseId:     uuid("license_id").notNull().references(() => licenses.id, { onDelete: "cascade" }),
+  characterName: text("character_name").notNull(),
+  expiresAt:     timestamp("expires_at").notNull(),
   createdAt:     timestamp("created_at").notNull().defaultNow(),
 })
 
@@ -36,6 +48,7 @@ export const macroConfigs = pgTable("macro_configs", {
   updatedAt:   timestamp("updated_at").notNull().defaultNow(),
 })
 
-export type License     = typeof licenses.$inferSelect
-export type Character   = typeof characters.$inferSelect
-export type MacroConfig = typeof macroConfigs.$inferSelect
+export type License       = typeof licenses.$inferSelect
+export type Character     = typeof characters.$inferSelect
+export type MacroConfig   = typeof macroConfigs.$inferSelect
+export type ActiveSession = typeof activeSessions.$inferSelect
