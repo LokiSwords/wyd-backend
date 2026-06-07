@@ -142,7 +142,7 @@ const STOP_RUN_ACTIONS: DirectionAction[] = [
 
 // ── Máquina de estados para macros customizados ───────────────────────────────
 
-type ExitConditionType = "NONE" | "SPOT_FINAL" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND" | "CHARACTER_FISICO" | "CHARACTER_MAGO"
+type ExitConditionType = "NONE" | "SPOT_FINAL" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND"
 
 interface ExitCondition {
   id:            string
@@ -154,6 +154,10 @@ interface ExitCondition {
   region?:       { x: number; y: number; w: number; h: number }
   nextBlockIds:  string[]
   clearOthers?:  boolean  // se true: remove todos os outros blocos ativos ao transicionar
+  // decisão por tipo de personagem (opcional — substitui nextBlockIds quando ativa)
+  splitByCharacterType?: boolean
+  nextBlockIdsFisico?:   string[]
+  nextBlockIdsMago?:     string[]
 }
 
 // ── Novo modelo de macro genérico ─────────────────────────────────────────────
@@ -541,9 +545,17 @@ async function handleCustomMacroTick(
     }
     if (cond.type === "TEMPLATE_FOUND")     return templateResults[cond.templateName ?? ""] === true
     if (cond.type === "TEMPLATE_NOT_FOUND") return templateResults[cond.templateName ?? ""] === false
-    if (cond.type === "CHARACTER_FISICO")   return characterType === "FISICO"
-    if (cond.type === "CHARACTER_MAGO")     return characterType === "MAGO"
     return false
+  }
+
+  // Resolve a lista de próximos blocos, considerando a decisão por tipo de personagem
+  const resolveNextBlockIds = (cond: ExitCondition): string[] => {
+    if (cond.splitByCharacterType) {
+      if (characterType === "FISICO") return cond.nextBlockIdsFisico ?? []
+      if (characterType === "MAGO")   return cond.nextBlockIdsMago ?? []
+      return []
+    }
+    return cond.nextBlockIds
   }
 
   // Coleta templates a verificar (popula ct para idle/obj)
@@ -666,7 +678,8 @@ async function handleCustomMacroTick(
     // Checa condições de saída (não-NONE primeiro)
     for (const cond of exitConds) {
       if (cond.type !== "NONE" && evalCond(cond)) {
-        const isLoop = cond.nextBlockIds.length === 1 && cond.nextBlockIds[0] === LOOP_SENTINEL
+        const nextIds = resolveNextBlockIds(cond)
+        const isLoop = nextIds.length === 1 && nextIds[0] === LOOP_SENTINEL
         if (isLoop) {
           exState.activeBlocks.set(blockId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
           console.log(`[macro:${macroId}] ↺ loop "${block.name}"`)
@@ -677,7 +690,7 @@ async function handleCustomMacroTick(
           } else {
             exState.activeBlocks.delete(blockId)
           }
-          for (const nextId of cond.nextBlockIds) {
+          for (const nextId of nextIds) {
             const next = macro.execBlocks.find((b) => b.id === nextId)
             if (next && !exState.activeBlocks.has(nextId)) {
               exState.activeBlocks.set(nextId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
@@ -882,8 +895,9 @@ async function handleCustomMacroTick(
     // SPOT_FINAL como exit condition é legado — trata igual a NONE (segue nextBlockIds normalmente)
     const noneCond = exitConds.find((c) => c.type === "NONE" || (c.type as string) === "SPOT_FINAL")
     if (noneCond) {
-      console.log(`[macro] NONE/SPOT_FINAL found type=${noneCond.type} nextBlockIds=${JSON.stringify(noneCond.nextBlockIds)}`)
-      const isNoneLoop = noneCond.nextBlockIds.length === 1 && noneCond.nextBlockIds[0] === LOOP_SENTINEL
+      const noneNextIds = resolveNextBlockIds(noneCond)
+      console.log(`[macro] NONE/SPOT_FINAL found type=${noneCond.type} nextBlockIds=${JSON.stringify(noneNextIds)}`)
+      const isNoneLoop = noneNextIds.length === 1 && noneNextIds[0] === LOOP_SENTINEL
       if (isNoneLoop) {
         exState.activeBlocks.set(blockId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
         console.log(`[macro:${macroId}] ↺ loop "${block.name}"`)
@@ -894,7 +908,7 @@ async function handleCustomMacroTick(
         } else {
           exState.activeBlocks.delete(blockId)
         }
-        for (const nextId of noneCond.nextBlockIds) {
+        for (const nextId of noneNextIds) {
           const next = macro.execBlocks.find((b) => b.id === nextId)
           if (next && !exState.activeBlocks.has(nextId)) {
             exState.activeBlocks.set(nextId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
