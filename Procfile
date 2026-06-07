@@ -1,1 +1,1 @@
-web: tsx src/db/migrate.ts && node dist/index.js
+web: node dist/db/migrate.js && node dist/index.js
