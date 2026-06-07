@@ -7,6 +7,7 @@ import type { Character, License } from "../db/schema"
 export type AuthContext = {
   license:   License
   character: Character
+  isSysAdmin: boolean
 }
 
 declare module "hono" {
@@ -52,6 +53,6 @@ export const authMiddleware = createMiddleware(async (c, next) => {
     return c.json({ error: "Personagem não encontrado nesta licença." }, 403)
   }
 
-  c.set("auth", { license, character })
+  c.set("auth", { license, character, isSysAdmin: license.isSysAdmin })
   await next()
 })

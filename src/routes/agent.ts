@@ -1,11 +1,13 @@
-import { Hono }          from "hono"
-import { eq, and, like } from "drizzle-orm"
-import { spawn }        from "child_process"
-import { join, dirname } from "path"
-import { fileURLToPath } from "url"
-import { db }           from "../db"
-import { agentLogs, macroConfigs } from "../db/schema"
-import { authMiddleware }          from "../middleware/auth"
+import { Hono }                from "hono"
+import { eq, and, like, lt, ne, count, sql } from "drizzle-orm"
+import { spawn }               from "child_process"
+import { join, dirname }       from "path"
+import { fileURLToPath }       from "url"
+import { db }                  from "../db"
+import { agentLogs, macroConfigs, activeSessions } from "../db/schema"
+import { authMiddleware }      from "../middleware/auth"
+
+const SESSION_TTL_MS = 60_000
 
 const agentDir = join(dirname(fileURLToPath(import.meta.url)), "../../../agent")
 
@@ -16,12 +18,12 @@ app.use("*", authMiddleware)
 app.post("/test-direction", async (c) => {
   const { pid, actions } = await c.req.json<{ pid: number; actions: object[] }>()
 
-  return new Promise((resolve) => {
+  return new Promise<Response>((resolve) => {
     let resolved = false
     const done = (ok: boolean, error?: string) => {
       if (resolved) return
       resolved = true
-      resolve(c.json({ ok, error }))
+      resolve(c.json({ ok, error }) as unknown as Response)
     }
 
     let proc: ReturnType<typeof spawn>
@@ -250,7 +252,52 @@ app.get("/config", (c) => {
 
 // POST /agent/tick
 app.post("/tick", async (c) => {
-  const { character } = c.get("auth")
+  const { character, license } = c.get("auth")
+
+  // ── Enforcement de instâncias ───────────────────────────────────────────────
+  const now = new Date()
+
+  // 1. Limpar sessões expiradas desta licença
+  await db.delete(activeSessions)
+    .where(and(eq(activeSessions.licenseId, license.id), lt(activeSessions.expiresAt, now)))
+
+  // 2. Verificar se este personagem já tem sessão ativa
+  const mySession = await db.query.activeSessions.findFirst({
+    where: and(
+      eq(activeSessions.licenseId, license.id),
+      eq(activeSessions.characterName, character.nickname),
+    ),
+  })
+
+  if (!mySession) {
+    // Contar outras sessões ativas nesta licença
+    const [{ total }] = await db
+      .select({ total: count() })
+      .from(activeSessions)
+      .where(eq(activeSessions.licenseId, license.id))
+
+    if (total >= license.maxInstances) {
+      // Derrubar TODAS as sessões desta licença e bloquear a nova
+      await db.delete(activeSessions).where(eq(activeSessions.licenseId, license.id))
+      return c.json({ error: "MAX_INSTANCES_EXCEEDED" }, 429)
+    }
+  }
+
+  // 3. Upsert da sessão com TTL renovado
+  const newExpiry = new Date(now.getTime() + SESSION_TTL_MS)
+  if (mySession) {
+    await db.update(activeSessions)
+      .set({ expiresAt: newExpiry })
+      .where(eq(activeSessions.id, mySession.id))
+  } else {
+    await db.insert(activeSessions).values({
+      licenseId:     license.id,
+      characterName: character.nickname,
+      expiresAt:     newExpiry,
+    })
+  }
+  // ────────────────────────────────────────────────────────────────────────────
+
   const body = await c.req.json<{
     characterName:    string
     position:         { x: number; y: number }
