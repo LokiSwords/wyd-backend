@@ -35,13 +35,13 @@ app.use("*", bodyLimit({ maxSize: 512 * 1024 })) // 512 KB máximo por request
 const isDev = process.env.NODE_ENV !== "production"
 const ALLOWED_ORIGINS = [
   "app://.",          // Electron renderer (produção)
-  ...(isDev ? ["http://localhost:5173", "http://localhost:3000"] : []),
+  ...(isDev ? ["http://localhost:5173", "http://localhost:5174", "http://localhost:3000"] : []),
   ...(process.env.ALLOWED_ORIGINS?.split(",").map((o) => o.trim()).filter(Boolean) ?? []),
 ]
 app.use("*", cors({
   origin: (origin) => {
     if (!origin) return null
-    // app:// usa startsWith (protocolo Electron pode ter subpaths); demais usam match exato
+    if (isDev && /^https?:\/\/localhost(:\d+)?$/.test(origin)) return origin
     const ok = ALLOWED_ORIGINS.some((o) =>
       o === "app://." ? origin.startsWith("app://") : origin === o
     )
