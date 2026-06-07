@@ -142,7 +142,7 @@ const STOP_RUN_ACTIONS: DirectionAction[] = [
 
 // ── Máquina de estados para macros customizados ───────────────────────────────
 
-type ExitConditionType = "NONE" | "SPOT_FINAL" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND"
+type ExitConditionType = "NONE" | "SPOT_FINAL" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND" | "CHARACTER_FISICO" | "CHARACTER_MAGO"
 
 interface ExitCondition {
   id:            string
@@ -257,6 +257,7 @@ app.post("/tick", async (c) => {
     isDead:           boolean
     macroId?:         string
     templateResults?: Record<string, boolean>  // resultados de template checados pelo agent
+    characterType?:   "FISICO" | "MAGO"
   }>()
 
   // Tick duplicado: agent reenviou antes do anterior terminar → ignora
@@ -277,7 +278,7 @@ app.post("/tick", async (c) => {
     // ── Macro customizado ───────────────────────────────────────────────────────
     if (body.macroId) {
       try {
-        const result = await handleCustomMacroTick(character.id, body.macroId, body.position, body.isDead, body.templateResults ?? {})
+        const result = await handleCustomMacroTick(character.id, body.macroId, body.position, body.isDead, body.templateResults ?? {}, body.characterType)
         return c.json(result)
       } catch (err) {
         console.error("[tick] ERRO em handleCustomMacroTick:", err)
@@ -488,6 +489,7 @@ async function handleCustomMacroTick(
   position:        { x: number; y: number },
   isDead:          boolean,
   templateResults: Record<string, boolean>,
+  characterType?:  "FISICO" | "MAGO",
 ): Promise<Objective> {
   const ct: CheckTemplate[] = []  // preenchido após coletar active blocks
   const idle = (): Objective => ({ objectiveId: "idle", objectiveType: "IDLE", payload: {}, checkTemplates: ct })
@@ -539,6 +541,8 @@ async function handleCustomMacroTick(
     }
     if (cond.type === "TEMPLATE_FOUND")     return templateResults[cond.templateName ?? ""] === true
     if (cond.type === "TEMPLATE_NOT_FOUND") return templateResults[cond.templateName ?? ""] === false
+    if (cond.type === "CHARACTER_FISICO")   return characterType === "FISICO"
+    if (cond.type === "CHARACTER_MAGO")     return characterType === "MAGO"
     return false
   }
 
