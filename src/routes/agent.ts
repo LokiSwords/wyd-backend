@@ -75,7 +75,8 @@ interface DirectionAction {
   dy?:           number
   key?:          string
   ms?:           number
-  templateName?: string
+  templateName?:  string
+  templateNames?: string[]  // templates alternativos — CLICK_UNTIL_IMAGE para assim que QUALQUER um deles aparecer
   region?:       { x: number; y: number; w: number; h: number }
   timeoutMs?:    number
   moveAfterX?:   number
@@ -146,6 +147,17 @@ interface ExitCondition {
   splitByCharacterType?: boolean
   nextBlockIdsFisico?:   string[]
   nextBlockIdsMago?:     string[]
+  // decisão pelo resultado lógico da própria condição (opcional — substitui nextBlockIds quando ativa):
+  // sempre transiciona ao ser avaliada, escolhendo o destino conforme o resultado for verdadeiro ou falso
+  branchOnResult?:     boolean
+  nextBlockIdsTrue?:   string[]
+  nextBlockIdsFalse?:  string[]
+  // combinação dos dois critérios acima — usada quando branchOnResult E splitByCharacterType
+  // estão ativos ao mesmo tempo (4 combinações: verdadeiro/falso × físico/mago)
+  nextBlockIdsTrueFisico?:  string[]
+  nextBlockIdsTrueMago?:    string[]
+  nextBlockIdsFalseFisico?: string[]
+  nextBlockIdsFalseMago?:   string[]
 }
 
 interface DirectionalCfgEntry { clickPoint: { x: number; y: number }; actions: DirectionAction[] }
@@ -160,16 +172,18 @@ type ExecSection =
 interface ExecBlock {
   id:             string
   name:           string
+  characterType?: "FISICO" | "MAGO" | null  // restringe quando o bloco pode ser ativado pelo fluxo principal
   sections:       ExecSection[]
   exitConditions: ExitCondition[]
 }
 
 interface ParallelBlock {
-  id:          string
-  name:        string
-  trigger:     ExitCondition
-  sections:    ExecSection[]
-  onComplete?: { clearMainFlow?: boolean; startBlockId?: string }
+  id:             string
+  name:           string
+  characterType?: "FISICO" | "MAGO" | null  // restringe quando o bloco pode disparar
+  trigger:        ExitCondition
+  sections:       ExecSection[]
+  onComplete?:    { clearMainFlow?: boolean; startBlockId?: string }
 }
 
 interface CustomMacro {
@@ -524,6 +538,10 @@ async function handleCustomMacroTick(
     return false
   }
 
+  // Um bloco sem characterType ativa para qualquer tipo; com characterType, só ativa quando bate com o tipo da sessão
+  const matchesCharacterType = (b: { characterType?: "FISICO" | "MAGO" | null }): boolean =>
+    !b.characterType || b.characterType === characterType
+
   // Resolve a lista de próximos blocos, considerando a decisão por tipo de personagem
   const resolveNextBlockIds = (cond: ExitCondition): string[] => {
     if (cond.splitByCharacterType) {
@@ -557,7 +575,7 @@ async function handleCustomMacroTick(
     const condResult = evalCond(pb.trigger)
     if (pbs.onCompleteDone && !condResult) pbs.onCompleteDone = false
 
-    if (!pbs.triggered && !pbs.onCompleteDone && condResult) {
+    if (!pbs.triggered && !pbs.onCompleteDone && condResult && matchesCharacterType(pb)) {
       pbs.triggered = true; pbs.sectionIndex = 0; pbs.actionsEmitted = false
       macroExecStates.set(instanceId, exState)
     }
@@ -622,8 +640,26 @@ async function handleCustomMacroTick(
     const LOOP_SENTINEL = "__loop__"
 
     for (const cond of exitConds) {
-      if (cond.type !== "NONE" && evalCond(cond)) {
-        const nextIds = resolveNextBlockIds(cond)
+      if (cond.type === "NONE") continue
+
+      // branchOnResult: a condição sempre "dispara" ao ser avaliada — só muda o destino
+      // conforme o resultado for verdadeiro ou falso (substitui resolveNextBlockIds).
+      // Quando combinado com splitByCharacterType, o destino vem do cruzamento das duas decisões
+      // (4 combinações: verdadeiro/falso × físico/mago).
+      const result    = evalCond(cond)
+      const triggered = cond.branchOnResult ? true : result
+      if (triggered) {
+        let nextIds: string[]
+        if (cond.branchOnResult && cond.splitByCharacterType) {
+          const field = result
+            ? (characterType === "FISICO" ? "nextBlockIdsTrueFisico"  : characterType === "MAGO" ? "nextBlockIdsTrueMago"  : null)
+            : (characterType === "FISICO" ? "nextBlockIdsFalseFisico" : characterType === "MAGO" ? "nextBlockIdsFalseMago" : null)
+          nextIds = field ? (cond[field] ?? []) : []
+        } else if (cond.branchOnResult) {
+          nextIds = result ? (cond.nextBlockIdsTrue ?? []) : (cond.nextBlockIdsFalse ?? [])
+        } else {
+          nextIds = resolveNextBlockIds(cond)
+        }
         const isLoop = nextIds.length === 1 && nextIds[0] === LOOP_SENTINEL
         if (isLoop) {
           exState.activeBlocks.set(blockId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
@@ -636,7 +672,7 @@ async function handleCustomMacroTick(
           }
           for (const nextId of nextIds) {
             const next = macro.execBlocks.find((b) => b.id === nextId)
-            if (next && !exState.activeBlocks.has(nextId)) {
+            if (next && matchesCharacterType(next) && !exState.activeBlocks.has(nextId)) {
               exState.activeBlocks.set(nextId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
             }
           }
@@ -797,7 +833,7 @@ async function handleCustomMacroTick(
         }
         for (const nextId of noneNextIds) {
           const next = macro.execBlocks.find((b) => b.id === nextId)
-          if (next && !exState.activeBlocks.has(nextId)) {
+          if (next && matchesCharacterType(next) && !exState.activeBlocks.has(nextId)) {
             exState.activeBlocks.set(nextId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
           }
         }
