@@ -323,8 +323,10 @@ app.post("/tick", tickRateLimiter, async (c) => {
 
   try {
     if (body.macroId) {
+      console.log(`[tick:macro:${instanceId.slice(0,8)}] macroId=%s pos=(%d,%d) dead=%s char=%s clientConfig=%o`, body.macroId, body.position.x, body.position.y, body.isDead, body.characterType ?? "null", body.clientConfig ?? null)
       try {
         const result = await handleCustomMacroTick(instanceId, body.macroId, body.position, body.isDead, (body.templateResults ?? {}) as Record<string, boolean>, body.characterType, body.clientConfig as Record<string, unknown> | undefined)
+        console.log(`[tick:macro:${instanceId.slice(0,8)}] → %s (%s)`, result.objectiveType, result.objectiveId)
         return c.json(result)
       } catch (err) {
         console.error("[tick] ERRO em handleCustomMacroTick:", err)
@@ -333,16 +335,21 @@ app.post("/tick", tickRateLimiter, async (c) => {
     }
 
     // ── Dragon Field (modo legado sem macroId) ────────────────────────────────
+    const tag = `[tick:legacy:${instanceId.slice(0, 8)}]`
+    console.log(tag, "pos=(%d,%d) dead=%s clientConfig=%o", body.position.x, body.position.y, body.isDead, body.clientConfig ?? null)
+
     const routeRow = await db.query.macros.findFirst({ where: eq(macros.screen, "DRAGON_FIELD_ROUTE") })
 
     if (body.isDead) {
       navStates.delete(instanceId)
       macroExecStates.delete(instanceId)
       const desligarMacro = (routeRow?.config as DragonFieldRoute | undefined)?.desligarMacro ?? []
+      console.log(tag, "→ RESPAWN")
       return c.json({ objectiveId: "respawn", objectiveType: "RESPAWN", payload: { desligarMacro } })
     }
 
     if (!routeRow) {
+      console.log(tag, "→ IDLE (DRAGON_FIELD_ROUTE não encontrado no banco)")
       return c.json({ objectiveId: "", objectiveType: "IDLE", payload: {} })
     }
 
@@ -351,7 +358,10 @@ app.post("/tick", tickRateLimiter, async (c) => {
     const dirs        = route.directionalClicks
     const dirsActions = route.directionalActions ?? { xPlus: [], xMinus: [], yPlus: [], yMinus: [] }
 
+    console.log(tag, "route ok | waypoints=%d destX=%s destY=%s dirs=%s", (route.waypoints ?? []).length, cfg.destX ?? "null", cfg.destY ?? "null", dirs ? "ok" : "ausente")
+
     if (!dirs?.xPlus || !dirs?.xMinus || !dirs?.yPlus || !dirs?.yMinus) {
+      console.log(tag, "→ IDLE (directionalClicks incompleto: %o)", dirs)
       return c.json({ objectiveId: "", objectiveType: "IDLE", payload: {} })
     }
 
@@ -421,6 +431,7 @@ app.post("/tick", tickRateLimiter, async (c) => {
     }
 
     if (!cfg.destX || !cfg.destY) {
+      console.log(tag, "→ IDLE (destX/destY não recebidos no clientConfig)")
       return c.json({ objectiveId: "", objectiveType: "IDLE", payload: {} })
     }
     const destX = cfg.destX
