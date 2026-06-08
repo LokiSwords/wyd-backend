@@ -15,6 +15,7 @@ const TickBodySchema = z.object({
   macroId:         z.string().min(1).max(100).optional(),
   templateResults: z.record(z.string(), z.boolean()).optional(),
   characterType:   z.enum(["FISICO", "MAGO"]).optional(),
+  clientConfig:    z.record(z.string(), z.unknown()).optional(),
 })
 
 const SESSION_TTL_MS = 60_000
@@ -110,7 +111,7 @@ interface DragonFieldRoute {
   desligarMacro?:     DirectionAction[]
   startupActions?:    DirectionAction[]
 }
-interface DragonFieldConfig { destX: number; destY: number; addrX?: string; addrY?: string }
+interface DragonFieldConfig { destX: number; destY: number }
 
 interface NavRunning {
   axis:       "X" | "Y"
@@ -259,17 +260,12 @@ const STOP_RUN_ACTIONS: DirectionAction[] = [
   { type: "PRESS_KEY", key: "TAB" },
 ]
 
-// GET /agent/config — reseta estado da instância e retorna endereços de memória se configurados
+// GET /agent/config — reseta estado da instância
 app.get("/config", async (c) => {
   const { instanceId } = c.get("auth")
-
   navStates.delete(instanceId)
   macroExecStates.delete(instanceId)
-
-  const configRow = await db.query.macros.findFirst({ where: eq(macros.screen, "DRAGON_FIELD_CONFIG") })
-  const cfg = configRow?.config as DragonFieldConfig | undefined
-
-  return c.json({ addrX: cfg?.addrX ?? null, addrY: cfg?.addrY ?? null })
+  return c.json({ ok: true })
 })
 
 // POST /agent/tick
@@ -328,7 +324,7 @@ app.post("/tick", tickRateLimiter, async (c) => {
   try {
     if (body.macroId) {
       try {
-        const result = await handleCustomMacroTick(instanceId, body.macroId, body.position, body.isDead, (body.templateResults ?? {}) as Record<string, boolean>, body.characterType)
+        const result = await handleCustomMacroTick(instanceId, body.macroId, body.position, body.isDead, (body.templateResults ?? {}) as Record<string, boolean>, body.characterType, body.clientConfig as Record<string, unknown> | undefined)
         return c.json(result)
       } catch (err) {
         console.error("[tick] ERRO em handleCustomMacroTick:", err)
@@ -337,10 +333,7 @@ app.post("/tick", tickRateLimiter, async (c) => {
     }
 
     // ── Dragon Field (modo legado sem macroId) ────────────────────────────────
-    const [routeRow, configRow] = await Promise.all([
-      db.query.macros.findFirst({ where: eq(macros.screen, "DRAGON_FIELD_ROUTE") }),
-      db.query.macros.findFirst({ where: eq(macros.screen, "DRAGON_FIELD_CONFIG") }),
-    ])
+    const routeRow = await db.query.macros.findFirst({ where: eq(macros.screen, "DRAGON_FIELD_ROUTE") })
 
     if (body.isDead) {
       navStates.delete(instanceId)
@@ -349,12 +342,12 @@ app.post("/tick", tickRateLimiter, async (c) => {
       return c.json({ objectiveId: "respawn", objectiveType: "RESPAWN", payload: { desligarMacro } })
     }
 
-    if (!routeRow || !configRow) {
+    if (!routeRow) {
       return c.json({ objectiveId: "", objectiveType: "IDLE", payload: {} })
     }
 
-    const route       = routeRow.config  as DragonFieldRoute
-    const cfg         = configRow.config as DragonFieldConfig
+    const route       = routeRow.config as DragonFieldRoute
+    const cfg         = (body.clientConfig ?? {}) as { destX?: number; destY?: number }
     const dirs        = route.directionalClicks
     const dirsActions = route.directionalActions ?? { xPlus: [], xMinus: [], yPlus: [], yMinus: [] }
 
@@ -484,19 +477,17 @@ async function handleCustomMacroTick(
   isDead:          boolean,
   templateResults: Record<string, boolean>,
   characterType?:  "FISICO" | "MAGO",
+  clientConfig?:   Record<string, unknown>,
 ): Promise<Objective> {
   const ct: CheckTemplate[] = []
   const idle = (): Objective => ({ objectiveId: "idle", objectiveType: "IDLE", payload: {}, checkTemplates: ct })
   const obj  = (objectiveId: string, objectiveType: string, payload: object): Objective => ({ objectiveId, objectiveType, payload, checkTemplates: ct })
 
-  const [macroRow, dfConfigRow] = await Promise.all([
-    db.query.macros.findFirst({ where: eq(macros.id, macroId) }),
-    db.query.macros.findFirst({ where: eq(macros.screen, "DRAGON_FIELD_CONFIG") }),
-  ])
+  const macroRow = await db.query.macros.findFirst({ where: eq(macros.id, macroId) })
 
   if (!macroRow) return idle()
   const macro    = macroRow.config as CustomMacro
-  const dfConfig = dfConfigRow?.config as { destX?: number; destY?: number } | undefined
+  const dfConfig = (clientConfig ?? {}) as { destX?: number; destY?: number }
 
   if (!macro.execBlocks?.length) return idle()
 
