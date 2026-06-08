@@ -259,21 +259,17 @@ const STOP_RUN_ACTIONS: DirectionAction[] = [
   { type: "PRESS_KEY", key: "TAB" },
 ]
 
-// GET /agent/config — retorna config do Dragon Field (addrX, addrY)
+// GET /agent/config — reseta estado da instância e retorna endereços de memória se configurados
 app.get("/config", async (c) => {
   const { instanceId } = c.get("auth")
-
-  const configRow = await db.query.macros.findFirst({ where: eq(macros.screen, "DRAGON_FIELD_CONFIG") })
-  const cfg = configRow?.config as DragonFieldConfig | undefined
-
-  if (!cfg?.addrX || !cfg?.addrY) {
-    return c.json({ error: "Endereços de memória não configurados." }, 422)
-  }
 
   navStates.delete(instanceId)
   macroExecStates.delete(instanceId)
 
-  return c.json({ addrX: cfg.addrX, addrY: cfg.addrY })
+  const configRow = await db.query.macros.findFirst({ where: eq(macros.screen, "DRAGON_FIELD_CONFIG") })
+  const cfg = configRow?.config as DragonFieldConfig | undefined
+
+  return c.json({ addrX: cfg?.addrX ?? null, addrY: cfg?.addrY ?? null })
 })
 
 // POST /agent/tick
