@@ -90,7 +90,13 @@ src/
   routes/
     auth.ts    — POST /auth/validate, /forgot-password, /reset-password
     admin.ts   — CRUD de licenças (requer JWT admin)
-    agent.ts   — GET /agent/config, POST /agent/tick, POST /agent/error
+    agent/
+      index.ts        — Hono router, registra as 3 rotas (/config, /tick, /error, /test-direction)
+      types.ts        — todos os tipos/interfaces (ClickPoint, ExecBlock, etc.) + TickBodySchema + constantes
+      state.ts        — Maps de estado (navStates, macroExecStates, processingTick) + cleanup interval
+      navigation.ts   — funções puras: clickForDirection, actionsForDirection, unstuckActions, STOP_RUN_ACTIONS
+      dragonField.ts  — handleDragonFieldTick (path legado sem macroId)
+      macroExecutor.ts — handleCustomMacroTick + evalCond + resolveNextBlockIds
     macros.ts  — CRUD de macros globais + GET /screen/:screen + PATCH /:id/config
   middleware/
     auth.ts         — valida token de licença + X-Instance-ID (sem lookup de personagem)
@@ -100,6 +106,14 @@ src/
     index.ts      — instância do db
     schema.ts     — schema completo (fonte da verdade)
 ```
+
+### Route steps (waypoints)
+
+A seção `route` de um `ExecBlock` aceita três tipos de waypoint:
+
+- `WaypointStep` (`type: "waypoint"` ou sem type) — navega por eixo X ou Y até target com tolerância opcional
+- `ActionRouteStep` (`type: "action"`) — executa lista de ações e avança
+- `ZoneWaypointStep` (`type: "zone"`) — define retângulo `{ xMin, xMax, yMin, yMax }`; se o personagem está dentro avança, se está fora clica na direção correta para entrar
 
 ## Macros e telas
 
