@@ -420,25 +420,31 @@ app.post("/tick", tickRateLimiter, async (c) => {
       return c.json({ objectiveId: label, objectiveType: "GO_TO_LOCATION", payload: { clickX: clickPos.x, clickY: clickPos.y } })
     }
 
+    if (!cfg.destX || !cfg.destY) {
+      return c.json({ objectiveId: "", objectiveType: "IDLE", payload: {} })
+    }
+    const destX = cfg.destX
+    const destY = cfg.destY
+
     const destPhase = state.destPhase ?? 0
 
     if (destPhase === 0) {
-      const runActions = actionsForDirection(dirsActions, "X", curX, cfg.destX)
+      const runActions = actionsForDirection(dirsActions, "X", curX, destX)
       if (runActions.length > 0) {
-        state.navigating = { axis: "X", target: cfg.destX, tolerance: 3, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions }
+        state.navigating = { axis: "X", target: destX, tolerance: 3, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions }
         navStates.set(instanceId, state)
-        return c.json({ objectiveId: "dest-run-x", objectiveType: "NAVIGATE_RUN", payload: { actions: runActions, axis: "X", target: cfg.destX, tolerance: 3 } })
+        return c.json({ objectiveId: "dest-run-x", objectiveType: "NAVIGATE_RUN", payload: { actions: runActions, axis: "X", target: destX, tolerance: 3 } })
       }
       state.destPhase = 1; navStates.set(instanceId, state)
       return c.json({ objectiveId: "dest-run-x-skip", objectiveType: "IDLE", payload: {} })
     }
 
     if (destPhase === 1) {
-      const runActions = actionsForDirection(dirsActions, "Y", curY, cfg.destY)
+      const runActions = actionsForDirection(dirsActions, "Y", curY, destY)
       if (runActions.length > 0) {
-        state.navigating = { axis: "Y", target: cfg.destY, tolerance: 3, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions }
+        state.navigating = { axis: "Y", target: destY, tolerance: 3, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions }
         navStates.set(instanceId, state)
-        return c.json({ objectiveId: "dest-run-y", objectiveType: "NAVIGATE_RUN", payload: { actions: runActions, axis: "Y", target: cfg.destY, tolerance: 3 } })
+        return c.json({ objectiveId: "dest-run-y", objectiveType: "NAVIGATE_RUN", payload: { actions: runActions, axis: "Y", target: destY, tolerance: 3 } })
       }
       state.destPhase = 2; navStates.set(instanceId, state)
       return c.json({ objectiveId: "dest-run-y-skip", objectiveType: "IDLE", payload: {} })
@@ -446,7 +452,7 @@ app.post("/tick", tickRateLimiter, async (c) => {
 
     if (destPhase === 3) return c.json({ objectiveId: "arrived", objectiveType: "IDLE", payload: {} })
 
-    const atExact = curX === cfg.destX && curY === cfg.destY
+    const atExact = curX === destX && curY === destY
     if (atExact) {
       const ligarMacro = route.ligarMacro ?? []
       if (ligarMacro.length > 0) {
@@ -456,9 +462,9 @@ app.post("/tick", tickRateLimiter, async (c) => {
       return c.json({ objectiveId: "arrived", objectiveType: "IDLE", payload: {} })
     }
 
-    const atDestX  = curX === cfg.destX
-    const clickPos = atDestX ? clickForDirection(dirs, "Y", curY, cfg.destY) : clickForDirection(dirs, "X", curX, cfg.destX)
-    return c.json({ objectiveId: atDestX ? `dest(Y=${cfg.destY})` : `dest(X=${cfg.destX})`, objectiveType: "GO_TO_LOCATION", payload: { clickX: clickPos.x, clickY: clickPos.y } })
+    const atDestX  = curX === destX
+    const clickPos = atDestX ? clickForDirection(dirs, "Y", curY, destY) : clickForDirection(dirs, "X", curX, destX)
+    return c.json({ objectiveId: atDestX ? `dest(Y=${destY})` : `dest(X=${destX})`, objectiveType: "GO_TO_LOCATION", payload: { clickX: clickPos.x, clickY: clickPos.y } })
 
   } finally {
     processingTick.delete(instanceId)
