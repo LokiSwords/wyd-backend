@@ -93,6 +93,7 @@ app.get("/:id", async (c) => {
 // ── POST /macros — cria novo macro ────────────────────────────────────────────
 
 app.post("/", async (c) => {
+  if (!c.get("auth").isSysAdmin) return c.json({ error: "Sem permissão." }, 403)
   const { name, macroCategory } = await c.req.json<{ name: string; macroCategory?: string }>()
   if (!name?.trim()) return c.json({ error: "Nome obrigatório." }, 400)
 
@@ -118,6 +119,7 @@ app.post("/", async (c) => {
 // ── PUT /macros/:id — atualiza config do macro ────────────────────────────────
 
 app.put("/:id", async (c) => {
+  if (!c.get("auth").isSysAdmin) return c.json({ error: "Sem permissão." }, 403)
   const row = await db.query.macros.findFirst({ where: eq(macros.id, c.req.param("id")) })
   if (!row) return c.json({ error: "Macro não encontrado." }, 404)
 
@@ -151,6 +153,7 @@ app.put("/:id", async (c) => {
 // ── PUT /macros/:id/screen — vincula macro a uma tela (swap automático) ───────
 
 app.put("/:id/screen", async (c) => {
+  if (!c.get("auth").isSysAdmin) return c.json({ error: "Sem permissão." }, 403)
   const { screen } = await c.req.json<{ screen: string | null }>()
   const id = c.req.param("id")
 
@@ -171,6 +174,7 @@ app.put("/:id/screen", async (c) => {
 // ── PATCH /macros/:id/config — merge parcial no campo config (sem validar shape) ──
 
 app.patch("/:id/config", async (c) => {
+  if (!c.get("auth").isSysAdmin) return c.json({ error: "Sem permissão." }, 403)
   const row = await db.query.macros.findFirst({ where: eq(macros.id, c.req.param("id")) })
   if (!row) return c.json({ error: "Macro não encontrado." }, 404)
 
@@ -184,6 +188,7 @@ app.patch("/:id/config", async (c) => {
 // ── DELETE /macros/:id ────────────────────────────────────────────────────────
 
 app.delete("/:id", async (c) => {
+  if (!c.get("auth").isSysAdmin) return c.json({ error: "Sem permissão." }, 403)
   await db.delete(macros).where(eq(macros.id, c.req.param("id")))
   return c.json({ ok: true })
 })
