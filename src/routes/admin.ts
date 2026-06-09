@@ -131,6 +131,21 @@ app.post("/licenses/:id/renew", async (c) => {
   return c.json({ ...renewed, emailSent, emailError })
 })
 
+// POST /admin/licenses/:id/reset-password — gera nova senha e retorna em texto plano
+app.post("/licenses/:id/reset-password", async (c) => {
+  const id = c.req.param("id")
+
+  const existing = await db.query.licenses.findFirst({ where: eq(licenses.id, id) })
+  if (!existing) return c.json({ error: "Licença não encontrada." }, 404)
+
+  const plainPassword = generatePassword()
+  const passwordHash  = await bcrypt.hash(plainPassword, 10)
+
+  await db.update(licenses).set({ passwordHash }).where(eq(licenses.id, id))
+
+  return c.json({ password: plainPassword })
+})
+
 // DELETE /admin/licenses/:id — desativa licença
 app.delete("/licenses/:id", async (c) => {
   const id = c.req.param("id")
