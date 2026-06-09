@@ -141,9 +141,9 @@ export async function handleDragonFieldTick(
   if (destPhase === 0) {
     const runActions = actionsForDirection(dirsActions, "X", curX, destX)
     if (runActions.length > 0) {
-      state.navigating = { axis: "X", target: destX, tolerance: 3, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions }
+      state.navigating = { axis: "X", target: destX, tolerance: 10, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions }
       navStates.set(instanceId, state)
-      return st({ objectiveId: "dest-run-x", objectiveType: "NAVIGATE_RUN", payload: { actions: runActions, axis: "X", target: destX, tolerance: 3 } })
+      return st({ objectiveId: "dest-run-x", objectiveType: "NAVIGATE_RUN", payload: { actions: runActions, axis: "X", target: destX, tolerance: 10 } })
     }
     state.destPhase = 1; navStates.set(instanceId, state)
     return st({ objectiveId: "dest-run-x-skip", objectiveType: "IDLE", payload: {} })
@@ -152,9 +152,9 @@ export async function handleDragonFieldTick(
   if (destPhase === 1) {
     const runActions = actionsForDirection(dirsActions, "Y", curY, destY)
     if (runActions.length > 0) {
-      state.navigating = { axis: "Y", target: destY, tolerance: 3, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions }
+      state.navigating = { axis: "Y", target: destY, tolerance: 10, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions }
       navStates.set(instanceId, state)
-      return st({ objectiveId: "dest-run-y", objectiveType: "NAVIGATE_RUN", payload: { actions: runActions, axis: "Y", target: destY, tolerance: 3 } })
+      return st({ objectiveId: "dest-run-y", objectiveType: "NAVIGATE_RUN", payload: { actions: runActions, axis: "Y", target: destY, tolerance: 10 } })
     }
     state.destPhase = 2; navStates.set(instanceId, state)
     return st({ objectiveId: "dest-run-y-skip", objectiveType: "IDLE", payload: {} })

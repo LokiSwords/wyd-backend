@@ -312,9 +312,9 @@ export async function handleCustomMacroTick(
           if (dp === 0) {
             const runActs = actionsForDirection(dirsActions, "X", curX, destX)
             if (runActs.length > 0) {
-              bst.navigating = { axis: "X", target: destX, tolerance: 3, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions: runActs }
+              bst.navigating = { axis: "X", target: destX, tolerance: 10, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions: runActs }
               macroExecStates.set(instanceId, exState)
-              return obj("dest-run-x", "NAVIGATE_RUN", { actions: runActs, axis: "X", target: destX, tolerance: 3 })
+              return obj("dest-run-x", "NAVIGATE_RUN", { actions: runActs, axis: "X", target: destX, tolerance: 10 })
             }
             bst.destPhase = 1; macroExecStates.set(instanceId, exState); return idle()
           }
@@ -322,9 +322,9 @@ export async function handleCustomMacroTick(
           if (dp === 1) {
             const runActs = actionsForDirection(dirsActions, "Y", curY, destY)
             if (runActs.length > 0) {
-              bst.navigating = { axis: "Y", target: destY, tolerance: 3, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions: runActs }
+              bst.navigating = { axis: "Y", target: destY, tolerance: 10, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions: runActs }
               macroExecStates.set(instanceId, exState)
-              return obj("dest-run-y", "NAVIGATE_RUN", { actions: runActs, axis: "Y", target: destY, tolerance: 3 })
+              return obj("dest-run-y", "NAVIGATE_RUN", { actions: runActs, axis: "Y", target: destY, tolerance: 10 })
             }
             bst.destPhase = 2; macroExecStates.set(instanceId, exState); return idle()
           }
