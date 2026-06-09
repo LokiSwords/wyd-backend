@@ -54,8 +54,8 @@ export async function handleDragonFieldTick(
     const curVal = nav.axis === "X" ? curX : curY
     if (Math.abs(curVal - nav.target) <= nav.tolerance) {
       state.navigating = undefined
-      if (nav.advance === "waypoint") state.waypointIndex++
-      else state.destPhase = ((state.destPhase ?? 0) + 1) as 0 | 1 | 2 | 3
+      // "waypoint": não avança aqui — próximo tick verifica zona antes de incrementar
+      if (nav.advance !== "waypoint") state.destPhase = ((state.destPhase ?? 0) + 1) as 0 | 1 | 2 | 3
       navStates.set(instanceId, state)
       return st({ objectiveId: "stop-run", objectiveType: "EXECUTE_ACTIONS", payload: { actions: STOP_RUN_ACTIONS } })
     }

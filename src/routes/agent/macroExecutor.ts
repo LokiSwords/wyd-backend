@@ -166,8 +166,9 @@ export async function handleCustomMacroTick(
       const curVal = nav.axis === "X" ? curX : curY
       if (Math.abs(curVal - nav.target) <= nav.tolerance) {
         bst.navigating = undefined
-        if (nav.advance === "waypoint") bst.waypointIndex++
-        else bst.destPhase = ((bst.destPhase ?? 0) + 1) as 0 | 1 | 2 | 3
+        // "waypoint": não avança aqui — próximo tick cai no check normal do waypoint
+        // que verifica zona antes de incrementar waypointIndex
+        if (nav.advance !== "waypoint") bst.destPhase = ((bst.destPhase ?? 0) + 1) as 0 | 1 | 2 | 3
         macroExecStates.set(instanceId, exState)
         return obj("stop-run", "EXECUTE_ACTIONS", { actions: STOP_RUN_ACTIONS })
       }
