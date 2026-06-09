@@ -64,11 +64,14 @@ app.post("/licenses", async (c) => {
   }).returning()
 
   let emailSent = false
+  let emailError: string | undefined
   if (body.ownerEmail) {
-    emailSent = await sendLicenseEmail(body.ownerEmail, license.token, expiresAt, false, plainPassword)
+    const r = await sendLicenseEmail(body.ownerEmail, license.token, expiresAt, false, plainPassword)
+    emailSent = r.sent
+    emailError = r.error
   }
 
-  return c.json({ ...license, emailSent }, 201)
+  return c.json({ ...license, emailSent, emailError }, 201)
 })
 
 // PATCH /admin/licenses/:id — edita campos da licença
@@ -118,11 +121,14 @@ app.post("/licenses/:id/renew", async (c) => {
     .returning()
 
   let emailSent = false
+  let emailError: string | undefined
   if (renewed.ownerEmail) {
-    emailSent = await sendLicenseEmail(renewed.ownerEmail, renewed.token, expiresAt, true)
+    const r = await sendLicenseEmail(renewed.ownerEmail, renewed.token, expiresAt, true)
+    emailSent = r.sent
+    emailError = r.error
   }
 
-  return c.json({ ...renewed, emailSent })
+  return c.json({ ...renewed, emailSent, emailError })
 })
 
 // DELETE /admin/licenses/:id — desativa licença
@@ -148,10 +154,10 @@ export async function sendLicenseEmail(
   expiresAt: Date,
   isRenewal = false,
   password?: string,
-): Promise<boolean> {
+): Promise<{ sent: boolean; error?: string }> {
   if (!process.env.SMTP_HOST || !process.env.SMTP_USER) {
     console.warn("[email] SMTP não configurado — email não enviado para", to)
-    return false
+    return { sent: false, error: "SMTP não configurado (faltam SMTP_HOST ou SMTP_USER)" }
   }
 
   try {
@@ -220,10 +226,11 @@ export async function sendLicenseEmail(
       text:    lines.join("\n"),
     })
 
-    return true
+    return { sent: true }
   } catch (err) {
-    console.error("[email] Falha ao enviar para", to, err)
-    return false
+    const msg = err instanceof Error ? err.message : String(err)
+    console.error("[email] Falha ao enviar para", to, msg)
+    return { sent: false, error: msg }
   }
 }
 
