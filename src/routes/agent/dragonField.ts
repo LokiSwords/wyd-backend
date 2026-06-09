@@ -11,6 +11,12 @@ import {
   clickForDirection, actionsForDirection, unstuckActions, STOP_RUN_ACTIONS,
 } from "./navigation"
 
+function satisfiesOp(curVal: number, op: ">=" | "<=" | "=", target: number): boolean {
+  if (op === ">=") return curVal >= target
+  if (op === "<=") return curVal <= target
+  return curVal === target
+}
+
 export async function handleDragonFieldTick(
   instanceId: string,
   body:        TickBody,
@@ -52,7 +58,8 @@ export async function handleDragonFieldTick(
   if (state.navigating) {
     const nav = state.navigating
     const curVal = nav.axis === "X" ? curX : curY
-    if (Math.abs(curVal - nav.target) <= nav.tolerance) {
+    const navDone = nav.op ? satisfiesOp(curVal, nav.op, nav.target) : Math.abs(curVal - nav.target) <= (nav.tolerance ?? 0)
+    if (navDone) {
       state.navigating = undefined
       // "waypoint": não avança aqui — próximo tick verifica zona antes de incrementar
       if (nav.advance !== "waypoint") state.destPhase = ((state.destPhase ?? 0) + 1) as 0 | 1 | 2 | 3
@@ -89,10 +96,9 @@ export async function handleDragonFieldTick(
     }
 
     const curVal = wp.axis === "X" ? curX : curY
-    const tol    = wp.hasTolerance ? wp.tolerance : 0
     const label  = `wp-${state.waypointIndex}(${wp.axis}=${wp.target})`
 
-    if (Math.abs(curVal - wp.target) <= tol) {
+    if (satisfiesOp(curVal, wp.op, wp.target)) {
       if (wp.zone) {
         const { xMin, xMax, yMin, yMax } = wp.zone
         const inZone = curX >= xMin && curX <= xMax && curY >= yMin && curY <= yMax
@@ -111,11 +117,11 @@ export async function handleDragonFieldTick(
       return st({ objectiveId: label, objectiveType: "IDLE", payload: {} })
     }
 
-    if (wp.hasTolerance) {
+    if (wp.op !== "=") {
       const actions = wp.direction ? (dirsActions[wp.direction] ?? []) : actionsForDirection(dirsActions, wp.axis, curVal, wp.target)
-      state.navigating = { axis: wp.axis, target: wp.target, tolerance: wp.tolerance, advance: "waypoint", lastVal: null, stuckTicks: 0, runActions: actions }
+      state.navigating = { axis: wp.axis, target: wp.target, op: wp.op, advance: "waypoint", lastVal: null, stuckTicks: 0, runActions: actions }
       navStates.set(instanceId, state)
-      return st({ objectiveId: label, objectiveType: "NAVIGATE_RUN", payload: { actions, axis: wp.axis, target: wp.target, tolerance: wp.tolerance } })
+      return st({ objectiveId: label, objectiveType: "NAVIGATE_RUN", payload: { actions, axis: wp.axis, target: wp.target, op: wp.op } })
     }
 
     navStates.set(instanceId, state)

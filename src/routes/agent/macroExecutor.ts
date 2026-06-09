@@ -12,6 +12,12 @@ import { clickForDirection, actionsForDirection, unstuckActions, STOP_RUN_ACTION
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
+function satisfiesOp(curVal: number, op: ">=" | "<=" | "=", target: number): boolean {
+  if (op === ">=") return curVal >= target
+  if (op === "<=") return curVal <= target
+  return curVal === target
+}
+
 function matchesCharacterType(
   b: { characterType?: "FISICO" | "MAGO" | null },
   characterType?: "FISICO" | "MAGO",
@@ -164,7 +170,8 @@ export async function handleCustomMacroTick(
     if (bst.navigating) {
       const nav    = bst.navigating
       const curVal = nav.axis === "X" ? curX : curY
-      if (Math.abs(curVal - nav.target) <= nav.tolerance) {
+      const navDone = nav.op ? satisfiesOp(curVal, nav.op, nav.target) : Math.abs(curVal - nav.target) <= (nav.tolerance ?? 0)
+      if (navDone) {
         bst.navigating = undefined
         // "waypoint": não avança aqui — próximo tick cai no check normal do waypoint
         // que verifica zona antes de incrementar waypointIndex
@@ -344,8 +351,7 @@ export async function handleCustomMacroTick(
           return obj(`route-action-${bst.waypointIndex}`, "EXECUTE_ACTIONS", { actions: wp.actions })
         }
         const curVal = wp.axis === "X" ? curX : curY
-        const tol    = wp.hasTolerance ? wp.tolerance : 0
-        if (Math.abs(curVal - wp.target) <= tol) {
+        if (satisfiesOp(curVal, wp.op, wp.target)) {
           if (wp.zone) {
             const { xMin, xMax, yMin, yMax } = wp.zone
             const inZone = curX >= xMin && curX <= xMax && curY >= yMin && curY <= yMax
@@ -361,11 +367,11 @@ export async function handleCustomMacroTick(
           }
           bst.waypointIndex++; macroExecStates.set(instanceId, exState); return idle()
         }
-        if (wp.hasTolerance) {
+        if (wp.op !== "=") {
           const actions = wp.direction ? (dirsActions[wp.direction as keyof typeof dirsActions] ?? []) : actionsForDirection(dirsActions, wp.axis, curVal, wp.target)
-          bst.navigating = { axis: wp.axis, target: wp.target, tolerance: wp.tolerance, advance: "waypoint", lastVal: null, stuckTicks: 0, runActions: actions }
+          bst.navigating = { axis: wp.axis, target: wp.target, op: wp.op, advance: "waypoint", lastVal: null, stuckTicks: 0, runActions: actions }
           macroExecStates.set(instanceId, exState)
-          return obj(`route-run-${bst.waypointIndex}`, "NAVIGATE_RUN", { actions, axis: wp.axis, target: wp.target, tolerance: wp.tolerance })
+          return obj(`route-run-${bst.waypointIndex}`, "NAVIGATE_RUN", { actions, axis: wp.axis, target: wp.target, op: wp.op })
         }
         const clickPos = clickForDirection(dirs, wp.axis, curVal, wp.target)
         macroExecStates.set(instanceId, exState)

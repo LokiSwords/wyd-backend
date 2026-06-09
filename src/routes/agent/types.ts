@@ -43,7 +43,7 @@ export interface DirectionalActions {
 export interface WaypointStep {
   type?: "waypoint"
   axis: "X" | "Y"; target: number
-  hasTolerance: boolean; tolerance: number
+  op: ">=" | "<=" | "="
   direction?: "xPlus" | "xMinus" | "yPlus" | "yMinus"
   zone?: { xMin: number; xMax: number; yMin: number; yMax: number }
 }
@@ -70,7 +70,8 @@ export interface DragonFieldConfig { destX: number; destY: number }
 export interface NavRunning {
   axis:       "X" | "Y"
   target:     number
-  tolerance:  number
+  op?:        ">=" | "<=" | "="
+  tolerance?: number
   advance:    "waypoint" | "destPhase"
   lastVal:    number | null
   stuckTicks: number
