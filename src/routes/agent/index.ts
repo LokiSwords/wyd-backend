@@ -1,7 +1,6 @@
 import { Hono }        from "hono"
 import { eq, and, lt, count, sql } from "drizzle-orm"
 import { spawn }        from "child_process"
-import { createSign }   from "crypto"
 import { join, dirname } from "path"
 import { fileURLToPath } from "url"
 import { db }           from "../../db"
@@ -14,20 +13,6 @@ import { handleDragonFieldTick } from "./dragonField"
 import { handleCustomMacroTick } from "./macroExecutor"
 
 const agentDir = join(dirname(fileURLToPath(import.meta.url)), "../../../../agent")
-
-function wrapTick(payload: object): object {
-  if (!process.env.ECDSA_PRIVATE_KEY) return payload
-  try {
-    const payloadStr = JSON.stringify(payload)
-    const signer = createSign("SHA256")
-    signer.update(payloadStr)
-    signer.end()
-    return { payload: payloadStr, sig: signer.sign(process.env.ECDSA_PRIVATE_KEY, "base64") }
-  } catch (e) {
-    console.error("[wrapTick] Falha ao assinar payload — verifique ECDSA_PRIVATE_KEY:", e)
-    return payload
-  }
-}
 
 const app = new Hono()
 app.use("*", authMiddleware)
@@ -81,7 +66,7 @@ app.get("/config", async (c) => {
 // POST /agent/tick
 app.post("/tick", tickRateLimiter, async (c) => {
   const { license, instanceId } = c.get("auth")
-  const st = (obj: object) => c.json(wrapTick(obj))
+  const st = (obj: object) => c.json(obj)
 
   let instanceExceeded = false
 
