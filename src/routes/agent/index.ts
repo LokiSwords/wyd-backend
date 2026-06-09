@@ -17,11 +17,16 @@ const agentDir = join(dirname(fileURLToPath(import.meta.url)), "../../../../agen
 
 function wrapTick(payload: object): object {
   if (!process.env.ECDSA_PRIVATE_KEY) return payload
-  const payloadStr = JSON.stringify(payload)
-  const signer = createSign("SHA256")
-  signer.update(payloadStr)
-  signer.end()
-  return { payload: payloadStr, sig: signer.sign(process.env.ECDSA_PRIVATE_KEY, "base64") }
+  try {
+    const payloadStr = JSON.stringify(payload)
+    const signer = createSign("SHA256")
+    signer.update(payloadStr)
+    signer.end()
+    return { payload: payloadStr, sig: signer.sign(process.env.ECDSA_PRIVATE_KEY, "base64") }
+  } catch (e) {
+    console.error("[wrapTick] Falha ao assinar payload — verifique ECDSA_PRIVATE_KEY:", e)
+    return payload
+  }
 }
 
 const app = new Hono()
@@ -140,7 +145,12 @@ app.post("/tick", tickRateLimiter, async (c) => {
       }
     }
 
-    return await handleDragonFieldTick(instanceId, body, st as unknown as (obj: object) => Response)
+    try {
+      return await handleDragonFieldTick(instanceId, body, st as unknown as (obj: object) => Response)
+    } catch (err) {
+      console.error("[tick] ERRO em handleDragonFieldTick:", err)
+      return st({ objectiveId: "idle", objectiveType: "IDLE", payload: {} })
+    }
   } finally {
     processingTick.delete(instanceId)
   }
