@@ -4,7 +4,7 @@ import bcrypt      from "bcrypt"
 import { randomBytes } from "crypto"
 import { db }      from "../db"
 import { licenses, passwordResetCodes } from "../db/schema"
-import { sendLicenseEmail, sendResetCodeEmail } from "./admin"
+import { sendLicenseEmail, sendResetCodeEmail } from "../lib/mailer"
 import { authRateLimiter, forgotPasswordRateLimiter } from "../middleware/rateLimiter"
 
 const MAX_FAILED_ATTEMPTS = 5

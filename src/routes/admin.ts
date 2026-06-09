@@ -1,12 +1,12 @@
 import { Hono }   from "hono"
 import { eq }     from "drizzle-orm"
 import bcrypt     from "bcrypt"
-import nodemailer from "nodemailer"
 import { z }      from "zod"
 import { db }     from "../db"
 import { licenses } from "../db/schema"
 import { adminAuthMiddleware, signAdminToken, verifyAdminCredentials } from "../middleware/adminAuth"
 import { generatePassword } from "./auth"
+import { sendLicenseEmail } from "../lib/mailer"
 import { authRateLimiter } from "../middleware/rateLimiter"
 
 const LicenseFieldsSchema = z.object({
@@ -160,130 +160,5 @@ app.delete("/licenses/:id", async (c) => {
 
   return c.json(deactivated)
 })
-
-// ── Email ────────────────────────────────────────────────────────────────────
-
-export async function sendLicenseEmail(
-  to: string,
-  token: string,
-  expiresAt: Date,
-  isRenewal = false,
-  password?: string,
-): Promise<{ sent: boolean; error?: string }> {
-  if (!process.env.SMTP_HOST || !process.env.SMTP_USER) {
-    console.warn("[email] SMTP não configurado — email não enviado para", to)
-    return { sent: false, error: "SMTP não configurado (faltam SMTP_HOST ou SMTP_USER)" }
-  }
-
-  try {
-    const transporter = nodemailer.createTransport({
-      host:   process.env.SMTP_HOST,
-      port:   Number(process.env.SMTP_PORT ?? 587),
-      secure: process.env.SMTP_PORT === "465",
-      auth:   {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS,
-      },
-    })
-
-    const dateStr = expiresAt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" })
-
-    let subject: string
-    let lines: string[]
-
-    if (isRenewal) {
-      subject = "Sua licença WYD Automation foi renovada"
-      lines = [
-        "Olá!",
-        "",
-        "Sua licença WYD Automation foi renovada com sucesso.",
-        "",
-        `Token: ${token}`,
-        `Válida até: ${dateStr}`,
-        "",
-        "Sua senha permanece a mesma. Caso não a lembre, use a opção \"Esqueci a senha\" no aplicativo.",
-        "",
-        "Qualquer dúvida, entre em contato com o suporte.",
-      ]
-    } else if (password) {
-      subject = "Sua licença WYD Automation foi criada"
-      lines = [
-        "Olá!",
-        "",
-        "Sua licença WYD Automation foi criada. Use as credenciais abaixo para acessar o aplicativo:",
-        "",
-        `Token: ${token}`,
-        `Senha: ${password}`,
-        `Válida até: ${dateStr}`,
-        "",
-        "Guarde essas informações em local seguro.",
-        "",
-        "Qualquer dúvida, entre em contato com o suporte.",
-      ]
-    } else {
-      subject = "Nova senha WYD Automation"
-      lines = [
-        "Olá!",
-        "",
-        "Uma nova senha foi gerada para sua licença WYD Automation:",
-        "",
-        `Token: ${token}`,
-        `Nova senha: ${password}`,
-        "",
-        "Qualquer dúvida, entre em contato com o suporte.",
-      ]
-    }
-
-    await transporter.sendMail({
-      from:    process.env.SMTP_FROM ?? process.env.SMTP_USER,
-      to,
-      subject,
-      text:    lines.join("\n"),
-    })
-
-    return { sent: true }
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error("[email] Falha ao enviar para", to, msg)
-    return { sent: false, error: msg }
-  }
-}
-
-export async function sendResetCodeEmail(to: string, code: string): Promise<boolean> {
-  if (!process.env.SMTP_HOST || !process.env.SMTP_USER) {
-    console.warn("[email] SMTP não configurado — código de reset não enviado para", to)
-    return false
-  }
-
-  try {
-    const transporter = nodemailer.createTransport({
-      host:   process.env.SMTP_HOST,
-      port:   Number(process.env.SMTP_PORT ?? 587),
-      secure: process.env.SMTP_PORT === "465",
-      auth:   { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
-    })
-
-    await transporter.sendMail({
-      from:    process.env.SMTP_FROM ?? process.env.SMTP_USER,
-      to,
-      subject: "Código de verificação WYD Automation",
-      text:    [
-        "Olá!",
-        "",
-        "Seu código de verificação para redefinir a senha é:",
-        "",
-        `  ${code}`,
-        "",
-        "Este código expira em 15 minutos.",
-        "Se você não solicitou a redefinição, ignore este email.",
-      ].join("\n"),
-    })
-
-    return true
-  } catch (err) {
-    console.error("[email] Falha ao enviar código de reset para", to, err)
-    return false
-  }
-}
 
 export default app
