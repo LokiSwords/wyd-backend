@@ -1,20 +1,56 @@
-import nodemailer from "nodemailer"
+import { google } from "googleapis"
 
-function createTransporter() {
-  return nodemailer.createTransport({
-    service: "gmail",
-    auth: {
-      type:         "OAuth2",
-      user:         process.env.GMAIL_USER,
-      clientId:     process.env.GMAIL_CLIENT_ID,
-      clientSecret: process.env.GMAIL_CLIENT_SECRET,
-      refreshToken: process.env.GMAIL_REFRESH_TOKEN,
-    },
-  })
+function createGmailClient() {
+  const auth = new google.auth.OAuth2(
+    process.env.GMAIL_CLIENT_ID,
+    process.env.GMAIL_CLIENT_SECRET,
+  )
+  auth.setCredentials({ refresh_token: process.env.GMAIL_REFRESH_TOKEN })
+  return google.gmail({ version: "v1", auth })
 }
 
-function isSmtpConfigured(): boolean {
+function isConfigured(): boolean {
   return !!(process.env.GMAIL_USER && process.env.GMAIL_CLIENT_ID && process.env.GMAIL_CLIENT_SECRET && process.env.GMAIL_REFRESH_TOKEN)
+}
+
+function buildRawMessage(to: string, subject: string, text: string, html: string): string {
+  const boundary = "----=_Part_0_boundary"
+  const lines = [
+    `From: ${process.env.GMAIL_USER}`,
+    `To: ${to}`,
+    `Subject: =?UTF-8?B?${Buffer.from(subject).toString("base64")}?=`,
+    "MIME-Version: 1.0",
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    "",
+    `--${boundary}`,
+    "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from(text).toString("base64"),
+    "",
+    `--${boundary}`,
+    "Content-Type: text/html; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from(html).toString("base64"),
+    "",
+    `--${boundary}--`,
+  ]
+  return Buffer.from(lines.join("\r\n")).toString("base64url")
+}
+
+function buildRawPlainMessage(to: string, subject: string, text: string): string {
+  const lines = [
+    `From: ${process.env.GMAIL_USER}`,
+    `To: ${to}`,
+    `Subject: =?UTF-8?B?${Buffer.from(subject).toString("base64")}?=`,
+    "MIME-Version: 1.0",
+    "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from(text).toString("base64"),
+  ]
+  return Buffer.from(lines.join("\r\n")).toString("base64url")
 }
 
 // ── HTML template ────────────────────────────────────────────────────────────
@@ -89,9 +125,9 @@ export async function sendLicenseEmail(
   isRenewal = false,
   password?: string,
 ): Promise<{ sent: boolean; error?: string }> {
-  if (!isSmtpConfigured()) {
-    console.warn("[email] Gmail OAuth2 não configurado — email não enviado para", to)
-    return { sent: false, error: "Gmail OAuth2 não configurado (faltam GMAIL_USER, GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET ou GMAIL_REFRESH_TOKEN)" }
+  if (!isConfigured()) {
+    console.warn("[email] Gmail não configurado — email não enviado para", to)
+    return { sent: false, error: "Gmail não configurado (faltam GMAIL_USER, GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET ou GMAIL_REFRESH_TOKEN)" }
   }
 
   try {
@@ -140,12 +176,9 @@ export async function sendLicenseEmail(
       text = `Nova senha\n\nToken: ${token}\nNova senha: ${password}`
     }
 
-    await createTransporter().sendMail({
-      from: process.env.GMAIL_USER,
-      to,
-      subject,
-      text,
-      html,
+    await createGmailClient().users.messages.send({
+      userId: "me",
+      requestBody: { raw: buildRawMessage(to, subject, text, html) },
     })
 
     return { sent: true }
@@ -157,26 +190,27 @@ export async function sendLicenseEmail(
 }
 
 export async function sendResetCodeEmail(to: string, code: string): Promise<boolean> {
-  if (!isSmtpConfigured()) {
-    console.warn("[email] Gmail OAuth2 não configurado — código de reset não enviado para", to)
+  if (!isConfigured()) {
+    console.warn("[email] Gmail não configurado — código de reset não enviado para", to)
     return false
   }
 
   try {
-    await createTransporter().sendMail({
-      from:    process.env.GMAIL_USER,
-      to,
-      subject: "Código de verificação Loki Swords",
-      text:    [
-        "Olá!",
-        "",
-        "Seu código de verificação para redefinir a senha é:",
-        "",
-        `  ${code}`,
-        "",
-        "Este código expira em 15 minutos.",
-        "Se você não solicitou a redefinição, ignore este email.",
-      ].join("\n"),
+    const subject = "Código de verificação Loki Swords"
+    const text = [
+      "Olá!",
+      "",
+      "Seu código de verificação para redefinir a senha é:",
+      "",
+      `  ${code}`,
+      "",
+      "Este código expira em 15 minutos.",
+      "Se você não solicitou a redefinição, ignore este email.",
+    ].join("\n")
+
+    await createGmailClient().users.messages.send({
+      userId: "me",
+      requestBody: { raw: buildRawPlainMessage(to, subject, text) },
     })
 
     return true
