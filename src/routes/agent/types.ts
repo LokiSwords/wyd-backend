@@ -45,17 +45,13 @@ export interface WaypointStep {
   axis: "X" | "Y"; target: number
   hasTolerance: boolean; tolerance: number
   direction?: "xPlus" | "xMinus" | "yPlus" | "yMinus"
+  zone?: { xMin: number; xMax: number; yMin: number; yMax: number }
 }
 export interface ActionRouteStep {
   type: "action"
   actions: DirectionAction[]
 }
-export interface ZoneWaypointStep {
-  type: "zone"
-  xMin: number; xMax: number
-  yMin: number; yMax: number
-}
-export type RouteWaypoint = WaypointStep | ActionRouteStep | ZoneWaypointStep
+export type RouteWaypoint = WaypointStep | ActionRouteStep
 
 // ── Dragon Field ───────────────────────────────────────────────────────────────
 

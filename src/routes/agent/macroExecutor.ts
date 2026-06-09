@@ -342,20 +342,22 @@ export async function handleCustomMacroTick(
           bst.waypointIndex++; macroExecStates.set(instanceId, exState)
           return obj(`route-action-${bst.waypointIndex}`, "EXECUTE_ACTIONS", { actions: wp.actions })
         }
-        if (wp.type === "zone") {
-          const inZone = curX >= wp.xMin && curX <= wp.xMax && curY >= wp.yMin && curY <= wp.yMax
-          if (inZone) { bst.waypointIndex++; macroExecStates.set(instanceId, exState); return idle() }
-          let zoneClickPos: ClickPoint
-          if      (curX < wp.xMin) zoneClickPos = dirs.xPlus
-          else if (curX > wp.xMax) zoneClickPos = dirs.xMinus
-          else if (curY < wp.yMin) zoneClickPos = dirs.yPlus
-          else                     zoneClickPos = dirs.yMinus
-          macroExecStates.set(instanceId, exState)
-          return obj(`zone-nav-${bst.waypointIndex}`, "GO_TO_LOCATION", { clickX: zoneClickPos.x, clickY: zoneClickPos.y })
-        }
         const curVal = wp.axis === "X" ? curX : curY
         const tol    = wp.hasTolerance ? wp.tolerance : 0
         if (Math.abs(curVal - wp.target) <= tol) {
+          if (wp.zone) {
+            const { xMin, xMax, yMin, yMax } = wp.zone
+            const inZone = curX >= xMin && curX <= xMax && curY >= yMin && curY <= yMax
+            if (!inZone) {
+              let clickPos: ClickPoint
+              if      (curX < xMin) clickPos = dirs.xPlus
+              else if (curX > xMax) clickPos = dirs.xMinus
+              else if (curY < yMin) clickPos = dirs.yPlus
+              else                  clickPos = dirs.yMinus
+              macroExecStates.set(instanceId, exState)
+              return obj(`zone-return-${bst.waypointIndex}`, "GO_TO_LOCATION", { clickX: clickPos.x, clickY: clickPos.y })
+            }
+          }
           bst.waypointIndex++; macroExecStates.set(instanceId, exState); return idle()
         }
         if (wp.hasTolerance) {

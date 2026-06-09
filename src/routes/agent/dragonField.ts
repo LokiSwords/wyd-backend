@@ -88,23 +88,24 @@ export async function handleDragonFieldTick(
       return st({ objectiveId: `action-${state.waypointIndex - 1}`, objectiveType: "EXECUTE_ACTIONS", payload: { actions: wp.actions } })
     }
 
-    if (wp.type === "zone") {
-      const inZone = curX >= wp.xMin && curX <= wp.xMax && curY >= wp.yMin && curY <= wp.yMax
-      if (inZone) { state.waypointIndex++; navStates.set(instanceId, state); return st({ objectiveId: `zone-${state.waypointIndex - 1}`, objectiveType: "IDLE", payload: {} }) }
-      let zoneClickPos: ClickPoint
-      if      (curX < wp.xMin) zoneClickPos = dirs.xPlus
-      else if (curX > wp.xMax) zoneClickPos = dirs.xMinus
-      else if (curY < wp.yMin) zoneClickPos = dirs.yPlus
-      else                     zoneClickPos = dirs.yMinus
-      navStates.set(instanceId, state)
-      return st({ objectiveId: `zone-nav-${state.waypointIndex}`, objectiveType: "GO_TO_LOCATION", payload: { clickX: zoneClickPos.x, clickY: zoneClickPos.y } })
-    }
-
     const curVal = wp.axis === "X" ? curX : curY
     const tol    = wp.hasTolerance ? wp.tolerance : 0
     const label  = `wp-${state.waypointIndex}(${wp.axis}=${wp.target})`
 
     if (Math.abs(curVal - wp.target) <= tol) {
+      if (wp.zone) {
+        const { xMin, xMax, yMin, yMax } = wp.zone
+        const inZone = curX >= xMin && curX <= xMax && curY >= yMin && curY <= yMax
+        if (!inZone) {
+          let clickPos: ClickPoint
+          if      (curX < xMin) clickPos = dirs.xPlus
+          else if (curX > xMax) clickPos = dirs.xMinus
+          else if (curY < yMin) clickPos = dirs.yPlus
+          else                  clickPos = dirs.yMinus
+          navStates.set(instanceId, state)
+          return st({ objectiveId: `zone-return-${state.waypointIndex}`, objectiveType: "GO_TO_LOCATION", payload: { clickX: clickPos.x, clickY: clickPos.y } })
+        }
+      }
       state.waypointIndex++
       navStates.set(instanceId, state)
       return st({ objectiveId: label, objectiveType: "IDLE", payload: {} })
