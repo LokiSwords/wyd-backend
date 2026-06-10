@@ -17,7 +17,7 @@ app.post("/validate", authRateLimiter, async (c) => {
   const { token, password } = await c.req.json<{ token: string; password: string }>()
 
   if (!token?.trim() || !password?.trim()) {
-    return c.json({ error: "Token e senha são obrigatórios." }, 400)
+    return c.json({ error: "FIELDS_REQUIRED" }, 400)
   }
 
   const license = await db.query.licenses.findFirst({
@@ -25,21 +25,21 @@ app.post("/validate", authRateLimiter, async (c) => {
   })
 
   if (!license) {
-    return c.json({ error: "Token de licença inválido ou inativo." }, 401)
+    return c.json({ error: "INVALID_TOKEN" }, 401)
   }
 
   if (license.expiresAt && license.expiresAt < new Date()) {
-    return c.json({ error: "Sua licença expirou. Entre em contato com o suporte." }, 401)
+    return c.json({ error: "LICENSE_EXPIRED" }, 401)
   }
 
   // Verificar bloqueio por tentativas falhas
   if (license.lockedUntil && license.lockedUntil > new Date()) {
     const secsLeft = Math.ceil((license.lockedUntil.getTime() - Date.now()) / 1000)
-    return c.json({ error: `Licença bloqueada por excesso de tentativas. Tente novamente em ${secsLeft}s.` }, 429)
+    return c.json({ error: `LICENSE_LOCKED_TIMED:${secsLeft}` }, 429)
   }
 
   if (!license.passwordHash) {
-    return c.json({ error: "Senha não configurada para esta licença. Contate o suporte." }, 401)
+    return c.json({ error: "NO_PASSWORD" }, 401)
   }
 
   const valid = await bcrypt.compare(password, license.passwordHash)
@@ -54,20 +54,20 @@ app.post("/validate", authRateLimiter, async (c) => {
         await db.update(licenses)
           .set({ active: false, failedLoginAttempts: newAttempts, lockedUntil: null })
           .where(eq(licenses.id, license.id))
-        return c.json({ error: "Licença desativada por excesso de tentativas. Entre em contato com o suporte." }, 401)
+        return c.json({ error: "LICENSE_DISABLED" }, 401)
       } else {
         // Primeira rodada → bloquear por 5 minutos
         await db.update(licenses)
           .set({ failedLoginAttempts: newAttempts, lockedUntil: new Date(Date.now() + LOCKOUT_DURATION_MS) })
           .where(eq(licenses.id, license.id))
-        return c.json({ error: `Muitas tentativas incorretas. Licença bloqueada por 5 minutos.` }, 429)
+        return c.json({ error: "LICENSE_LOCKED" }, 429)
       }
     }
 
     await db.update(licenses)
       .set({ failedLoginAttempts: newAttempts })
       .where(eq(licenses.id, license.id))
-    return c.json({ error: `Senha incorreta. ${MAX_FAILED_ATTEMPTS - newAttempts} tentativa(s) restante(s).` }, 401)
+    return c.json({ error: `WRONG_PASSWORD:${MAX_FAILED_ATTEMPTS - newAttempts}` }, 401)
   }
 
   // Login bem-sucedido: resetar contadores
@@ -83,7 +83,7 @@ app.post("/forgot-password", forgotPasswordRateLimiter, async (c) => {
   const { token } = await c.req.json<{ token: string }>()
 
   if (!token?.trim()) {
-    return c.json({ error: "Token é obrigatório." }, 400)
+    return c.json({ error: "TOKEN_REQUIRED" }, 400)
   }
 
   // Resposta genérica — evita enumeração de tokens válidos
@@ -125,11 +125,11 @@ app.post("/reset-password", forgotPasswordRateLimiter, async (c) => {
   }>()
 
   if (!token?.trim() || !resetCode?.trim() || !newPassword?.trim()) {
-    return c.json({ error: "Todos os campos são obrigatórios." }, 400)
+    return c.json({ error: "RESET_FIELDS_REQUIRED" }, 400)
   }
 
   if (newPassword.length < 8) {
-    return c.json({ error: "A nova senha deve ter pelo menos 8 caracteres." }, 400)
+    return c.json({ error: "RESET_PASSWORD_TOO_SHORT" }, 400)
   }
 
   const license = await db.query.licenses.findFirst({
@@ -137,7 +137,7 @@ app.post("/reset-password", forgotPasswordRateLimiter, async (c) => {
   })
 
   if (!license) {
-    return c.json({ error: "Token de licença inválido." }, 400)
+    return c.json({ error: "RESET_INVALID_TOKEN" }, 400)
   }
 
   const now = new Date()
@@ -151,12 +151,12 @@ app.post("/reset-password", forgotPasswordRateLimiter, async (c) => {
   })
 
   if (!resetRow || resetRow.expiresAt < now) {
-    return c.json({ error: "Código inválido ou expirado. Solicite um novo." }, 400)
+    return c.json({ error: "RESET_CODE_EXPIRED" }, 400)
   }
 
   const codeMatch = await bcrypt.compare(resetCode.trim().toUpperCase(), resetRow.codeHash)
   if (!codeMatch) {
-    return c.json({ error: "Código incorreto." }, 400)
+    return c.json({ error: "RESET_CODE_WRONG" }, 400)
   }
 
   // Aplica nova senha e marca código como usado
