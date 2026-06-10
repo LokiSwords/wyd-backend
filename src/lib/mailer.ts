@@ -69,7 +69,7 @@ export function buildEmailHtml(title: string, body: string, blocks: EmailBlock[]
     .join("")
 
   return `<!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="en">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;padding:0;background:#0d1117;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background:#0d1117;padding:40px 16px;">
@@ -105,7 +105,7 @@ export function buildEmailHtml(title: string, body: string, blocks: EmailBlock[]
         <!-- footer -->
         <tr>
           <td style="padding-top:20px;text-align:center;">
-            <p style="margin:0;font-size:11px;color:#3a4a5c;">Este email foi gerado automaticamente. Não responda.</p>
+            <p style="margin:0;font-size:11px;color:#3a4a5c;">This email was generated automatically. Please do not reply.</p>
           </td>
         </tr>
 
@@ -126,54 +126,54 @@ export async function sendLicenseEmail(
   password?: string,
 ): Promise<{ sent: boolean; error?: string }> {
   if (!isConfigured()) {
-    console.warn("[email] Gmail não configurado — email não enviado para", to)
-    return { sent: false, error: "Gmail não configurado (faltam GMAIL_USER, GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET ou GMAIL_REFRESH_TOKEN)" }
+    console.warn("[email] Gmail not configured — email not sent to", to)
+    return { sent: false, error: "Gmail not configured (missing GMAIL_USER, GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET or GMAIL_REFRESH_TOKEN)" }
   }
 
   try {
-    const dateStr = expiresAt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" })
+    const dateStr = expiresAt.toLocaleDateString("en-US", { day: "2-digit", month: "2-digit", year: "numeric" })
 
     let subject: string
     let html: string
     let text: string
 
     if (isRenewal) {
-      subject = "Sua licença Loki Swords foi renovada"
+      subject = "Your Loki Swords license has been renewed"
       html = buildEmailHtml(
-        "Licença renovada",
-        "Sua licença Loki Swords foi renovada com sucesso. Sua senha permanece a mesma — caso não a lembre, use a opção <strong style=\"color:#dce6f0\">Esqueci a senha</strong> no aplicativo.",
+        "License renewed",
+        "Your Loki Swords license has been successfully renewed. Your password remains the same — if you don't remember it, use the <strong style=\"color:#dce6f0\">Forgot password</strong> option in the app.",
         [
           { label: "TOKEN",      value: token   },
-          { label: "VÁLIDA ATÉ", value: dateStr },
+          { label: "VALID UNTIL", value: dateStr },
         ],
-        "Qualquer dúvida, entre em contato com o suporte.",
+        "If you have any questions, please contact support.",
       )
-      text = `Licença renovada\n\nToken: ${token}\nVálida até: ${dateStr}\n\nSua senha permanece a mesma.`
+      text = `License renewed\n\nToken: ${token}\nValid until: ${dateStr}\n\nYour password remains the same.`
     } else if (password) {
-      subject = "Sua licença Loki Swords foi criada"
+      subject = "Your Loki Swords license has been created"
       html = buildEmailHtml(
-        "Bem-vindo ao Loki Swords",
-        "Sua licença foi criada. Use as credenciais abaixo para acessar o aplicativo e guarde-as em local seguro.",
+        "Welcome to Loki Swords",
+        "Your license has been created. Use the credentials below to access the app and keep them in a safe place.",
         [
-          { label: "TOKEN",      value: token    },
-          { label: "SENHA",      value: password },
-          { label: "VÁLIDA ATÉ", value: dateStr  },
+          { label: "TOKEN",       value: token    },
+          { label: "PASSWORD",    value: password },
+          { label: "VALID UNTIL", value: dateStr  },
         ],
-        "Qualquer dúvida, entre em contato com o suporte.",
+        "If you have any questions, please contact support.",
       )
-      text = `Licença criada\n\nToken: ${token}\nSenha: ${password}\nVálida até: ${dateStr}`
+      text = `License created\n\nToken: ${token}\nPassword: ${password}\nValid until: ${dateStr}`
     } else {
-      subject = "Nova senha Loki Swords"
+      subject = "New Loki Swords password"
       html = buildEmailHtml(
-        "Nova senha gerada",
-        "Uma nova senha foi gerada para sua licença Loki Swords.",
+        "New password generated",
+        "A new password has been generated for your Loki Swords license.",
         [
-          { label: "TOKEN",      value: token         },
-          { label: "NOVA SENHA", value: password ?? "" },
+          { label: "TOKEN",        value: token         },
+          { label: "NEW PASSWORD", value: password ?? "" },
         ],
-        "Qualquer dúvida, entre em contato com o suporte.",
+        "If you have any questions, please contact support.",
       )
-      text = `Nova senha\n\nToken: ${token}\nNova senha: ${password}`
+      text = `New password\n\nToken: ${token}\nNew password: ${password}`
     }
 
     await createGmailClient().users.messages.send({
@@ -184,28 +184,28 @@ export async function sendLicenseEmail(
     return { sent: true }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    console.error("[email] Falha ao enviar para", to, msg)
+    console.error("[email] Failed to send to", to, msg)
     return { sent: false, error: msg }
   }
 }
 
 export async function sendResetCodeEmail(to: string, code: string): Promise<boolean> {
   if (!isConfigured()) {
-    console.warn("[email] Gmail não configurado — código de reset não enviado para", to)
+    console.warn("[email] Gmail not configured — reset code not sent to", to)
     return false
   }
 
   try {
-    const subject = "Código de verificação Loki Swords"
+    const subject = "Loki Swords verification code"
     const text = [
-      "Olá!",
+      "Hello!",
       "",
-      "Seu código de verificação para redefinir a senha é:",
+      "Your verification code to reset your password is:",
       "",
       `  ${code}`,
       "",
-      "Este código expira em 15 minutos.",
-      "Se você não solicitou a redefinição, ignore este email.",
+      "This code expires in 15 minutes.",
+      "If you did not request a password reset, please ignore this email.",
     ].join("\n")
 
     await createGmailClient().users.messages.send({
@@ -215,7 +215,7 @@ export async function sendResetCodeEmail(to: string, code: string): Promise<bool
 
     return true
   } catch (err) {
-    console.error("[email] Falha ao enviar código de reset para", to, err)
+    console.error("[email] Failed to send reset code to", to, err)
     return false
   }
 }
