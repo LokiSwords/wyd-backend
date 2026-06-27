@@ -44,6 +44,16 @@ export async function handleDragonFieldTick(
   const dirs        = route.directionalClicks
   const dirsActions = route.directionalActions ?? { xPlus: [], xMinus: [], yPlus: [], yMinus: [] }
 
+  // Resolve variáveis {{destX}}, {{destY}} etc. nas ações direcionais
+  const vars = body.clientConfig ?? {}
+  for (const dir of [dirsActions.xPlus, dirsActions.xMinus, dirsActions.yPlus, dirsActions.yMinus]) {
+    for (const act of dir as unknown as Record<string, unknown>[]) {
+      if (act.x != null && typeof act.x === "string") { const m = (act.x as string).match(/^\{\{(.+?)\}\}$/); if (m && vars[m[1]] != null) act.x = Number(vars[m[1]]) }
+      if (act.y != null && typeof act.y === "string") { const m = (act.y as string).match(/^\{\{(.+?)\}\}$/); if (m && vars[m[1]] != null) act.y = Number(vars[m[1]]) }
+      if (act.tolerance != null && typeof act.tolerance === "string") { const m = (act.tolerance as string).match(/^\{\{(.+?)\}\}$/); if (m && vars[m[1]] != null) act.tolerance = Number(vars[m[1]]) }
+    }
+  }
+
   console.log(tag, "route ok | waypoints=%d destX=%s destY=%s dirs=%s", (route.waypoints ?? []).length, cfg.destX ?? "null", cfg.destY ?? "null", dirs ? "ok" : "ausente")
 
   if (!dirs?.xPlus || !dirs?.xMinus || !dirs?.yPlus || !dirs?.yMinus) {

@@ -16,7 +16,7 @@ export type TickBody = z.infer<typeof TickBodySchema>
 
 export interface ClickPoint { x: number; y: number }
 
-export type DirectionActionType = "MOVE_MOUSE" | "MOVE_MOUSE_BY" | "MIDDLE_DOWN" | "MIDDLE_UP" | "PRESS_KEY" | "WAIT" | "CLICK_UNTIL_IMAGE" | "WAIT_FOR_IMAGE" | "SPOT_FINAL"
+export type DirectionActionType = "MOVE_MOUSE" | "MOVE_MOUSE_BY" | "MIDDLE_DOWN" | "MIDDLE_UP" | "PRESS_KEY" | "KEY_DOWN" | "KEY_UP" | "MOVE_TO_TEMPLATE" | "WAIT" | "CLICK_UNTIL_IMAGE" | "WAIT_FOR_IMAGE" | "INTERRUPT_IF" | "SKIP_IF" | "SPOT_FINAL"
 export interface DirectionAction {
   type:           DirectionActionType
   x?:             number; y?: number
@@ -27,6 +27,11 @@ export interface DirectionAction {
   region?:        { x: number; y: number; w: number; h: number }
   timeoutMs?:     number
   moveAfterX?:    number; moveAfterY?: number
+  conditionType?: "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "COORDINATES_NOT_EQUAL" | "COORD_EQ_X" | "COORD_EQ_Y" | "COORD_NEQ_X" | "COORD_NEQ_Y" | "COORD_GT_X" | "COORD_LT_X" | "COORD_GT_Y" | "COORD_LT_Y"
+  tolerance?:     number
+  nextBlockId?:   string
+  skipCount?:     number
+  count?:         number
 }
 
 export interface DirectionalClicks {
@@ -86,7 +91,7 @@ export interface NavState {
 
 // ── Exit conditions ────────────────────────────────────────────────────────────
 
-export type ExitConditionType = "NONE" | "SPOT_FINAL" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND"
+export type ExitConditionType = "NONE" | "SPOT_FINAL" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "COORDINATES_NOT_EQUAL" | "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND"
 
 export interface ExitCondition {
   id:            string
@@ -94,6 +99,7 @@ export interface ExitCondition {
   x?:            number; y?: number; tolerance?: number
   templateName?: string
   region?:       { x: number; y: number; w: number; h: number }
+  earlyExit?:    boolean
   nextBlockIds:  string[]
   clearOthers?:  boolean
   splitByCharacterType?:    boolean
@@ -130,6 +136,7 @@ export interface ParallelBlock {
   trigger:        ExitCondition
   sections:       ExecSection[]
   onComplete?:    { clearMainFlow?: boolean; startBlockId?: string }
+  triggerAfterBlockId?: string
 }
 
 export interface CustomMacro {
@@ -158,6 +165,7 @@ export interface ParallelBlockState {
   actionsEmitted:  boolean
   onCompleteDone?: boolean
   lastCheckedAt?:  number
+  armed?:          boolean
 }
 
 export interface MacroExecState {

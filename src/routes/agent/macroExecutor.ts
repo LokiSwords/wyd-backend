@@ -2,13 +2,94 @@ import { eq }           from "drizzle-orm"
 import { db }           from "../../db"
 import { macros }       from "../../db/schema"
 import type {
-  CustomMacro, GlobalBlock, ExecSection, ExitCondition, RouteWaypoint,
+  CustomMacro, GlobalBlock, ExecSection, ExitCondition, RouteWaypoint, DirectionAction,
   DirectionalClicks, DirectionalActions, MacroExecState, BlockExecState,
   CheckTemplate, Objective, ClickPoint,
 } from "./types"
 import { LOOP_SENTINEL }  from "./types"
 import { macroExecStates }                                  from "./state"
 import { clickForDirection, actionsForDirection, unstuckActions, STOP_RUN_ACTIONS } from "./navigation"
+
+// ── Variable resolution ───────────────────────────────────────────────────────
+
+function resolveVal(v: unknown, vars: Record<string, unknown>): number {
+  if (typeof v === "number") return v
+  if (typeof v === "string") {
+    const m = v.trim().match(/^\{\{(.+?)\}\}$/)
+    if (m && vars[m[1]] != null) return Number(vars[m[1]])
+    const n = parseFloat(v)
+    return isNaN(n) ? 0 : n
+  }
+  return 0
+}
+
+function resolveRegion(r: { x: number; y: number; w: number; h: number } | undefined, vars: Record<string, unknown>): void {
+  if (!r) return
+  r.x = resolveVal(r.x, vars)
+  r.y = resolveVal(r.y, vars)
+  r.w = resolveVal(r.w, vars)
+  r.h = resolveVal(r.h, vars)
+}
+
+function resolveActions(actions: Record<string, unknown>[], vars: Record<string, unknown>): void {
+  for (const action of actions) {
+    if (action.x != null) action.x = resolveVal(action.x, vars)
+    if (action.y != null) action.y = resolveVal(action.y, vars)
+    if (action.tolerance != null) action.tolerance = resolveVal(action.tolerance, vars)
+    if (action.moveAfterX != null) action.moveAfterX = resolveVal(action.moveAfterX, vars)
+    if (action.moveAfterY != null) action.moveAfterY = resolveVal(action.moveAfterY, vars)
+    if (action.dx != null) action.dx = resolveVal(action.dx, vars)
+    if (action.dy != null) action.dy = resolveVal(action.dy, vars)
+    resolveRegion(action.region as { x: number; y: number; w: number; h: number } | undefined, vars)
+  }
+}
+
+function resolveConfigVars(macro: CustomMacro, vars: Record<string, unknown>): void {
+  for (const eb of macro.execBlocks ?? []) {
+    for (const cond of eb.exitConditions ?? []) {
+      if (cond.x != null) cond.x = resolveVal(cond.x, vars)
+      if (cond.y != null) cond.y = resolveVal(cond.y, vars)
+      if (cond.tolerance != null) cond.tolerance = resolveVal(cond.tolerance, vars)
+      resolveRegion(cond.region, vars)
+    }
+    for (const sec of eb.sections ?? []) {
+      if (sec.type === "route") {
+        for (const wp of (sec as { waypoints?: RouteWaypoint[] }).waypoints ?? []) {
+          if ("target" in wp) wp.target = resolveVal(wp.target, vars)
+          if ("zone" in wp && wp.zone) {
+            wp.zone.xMin = resolveVal(wp.zone.xMin, vars)
+            wp.zone.xMax = resolveVal(wp.zone.xMax, vars)
+            wp.zone.yMin = resolveVal(wp.zone.yMin, vars)
+            wp.zone.yMax = resolveVal(wp.zone.yMax, vars)
+          }
+          if ("actions" in wp && Array.isArray(wp.actions)) {
+            resolveActions(wp.actions as unknown as Record<string, unknown>[], vars)
+          }
+        }
+      }
+      if (sec.type === "actions" || sec.type === "startup") {
+        resolveActions((sec as unknown as { actions?: Record<string, unknown>[] }).actions ?? [], vars)
+      }
+    }
+  }
+  for (const pb of macro.parallelBlocks ?? []) {
+    const t = pb.trigger
+    if (t.x != null) t.x = resolveVal(t.x, vars)
+    if (t.y != null) t.y = resolveVal(t.y, vars)
+    if (t.tolerance != null) t.tolerance = resolveVal(t.tolerance, vars)
+    resolveRegion(t.region, vars)
+    for (const sec of pb.sections ?? []) {
+      if (sec.type === "actions") resolveActions((sec as unknown as { actions?: Record<string, unknown>[] }).actions ?? [], vars)
+    }
+  }
+  for (const gb of macro.globalBlocks ?? []) {
+    if (gb.type === "directional") {
+      for (const dir of ["xPlus", "xMinus", "yPlus", "yMinus"] as const) {
+        resolveActions((gb.config[dir].actions as unknown as Record<string, unknown>[]) ?? [], vars)
+      }
+    }
+  }
+}
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -54,6 +135,11 @@ function evalCond(
     const tol = cond.tolerance ?? 0
     return Math.abs(curX - (cond.x ?? 0)) <= tol && Math.abs(curY - (cond.y ?? 0)) <= tol
   }
+  if (cond.type === "COORDINATES_NOT_EQUAL") {
+    const tol = cond.tolerance ?? 0
+    if (tol > 0) return Math.abs(curX - (cond.x ?? 0)) > tol || Math.abs(curY - (cond.y ?? 0)) > tol
+    return curX !== (cond.x ?? 0) || curY !== (cond.y ?? 0)
+  }
   if (cond.type === "TEMPLATE_FOUND")     return templateResults[cond.templateName ?? ""] === true
   if (cond.type === "TEMPLATE_NOT_FOUND") return templateResults[cond.templateName ?? ""] === false
   return false
@@ -80,6 +166,8 @@ export async function handleCustomMacroTick(
   const macro    = macroRow.config as CustomMacro
   const dfConfig = (clientConfig ?? {}) as { destX?: number; destY?: number }
 
+  resolveConfigVars(macro, clientConfig ?? {})
+
   if (!macro.execBlocks?.length) return idle()
 
   const dirGlobal = macro.globalBlocks?.find((b): b is GlobalBlock => b.type === "directional")
@@ -104,6 +192,16 @@ export async function handleCustomMacroTick(
   const _match    = (b: { characterType?: "FISICO" | "MAGO" | null }): boolean => matchesCharacterType(b, characterType)
   const _resolve  = (cond: ExitCondition): string[] => resolveNextBlockIds(cond, characterType)
 
+  function armTriggeredBlocks(transitionedBlockId: string): void {
+    for (const pb of macro.parallelBlocks ?? []) {
+      if (pb.triggerAfterBlockId === transitionedBlockId) {
+        let pbs = exState!.parallelBlockStates.get(pb.id)
+        if (!pbs) { pbs = { triggered: false, sectionIndex: 0, actionsEmitted: false }; exState!.parallelBlockStates.set(pb.id, pbs) }
+        pbs.armed = true
+      }
+    }
+  }
+
   // Coleta templates a verificar
   for (const eb of macro.execBlocks) {
     if (!exState.activeBlocks.has(eb.id)) continue
@@ -114,8 +212,25 @@ export async function handleCustomMacroTick(
     }
   }
   for (const pb of (macro.parallelBlocks ?? [])) {
+    if (pb.triggerAfterBlockId) {
+      const pbs = exState.parallelBlockStates.get(pb.id)
+      if (!pbs?.armed) continue
+    }
     if ((pb.trigger.type === "TEMPLATE_FOUND" || pb.trigger.type === "TEMPLATE_NOT_FOUND") && pb.trigger.templateName) {
       if (!ct.find((t) => t.name === pb.trigger.templateName)) ct.push({ name: pb.trigger.templateName, region: pb.trigger.region })
+    }
+  }
+
+  // Coleta templates de ações INTERRUPT_IF dos blocos ativos
+  for (const eb of macro.execBlocks) {
+    if (!exState.activeBlocks.has(eb.id)) continue
+    for (const sec of eb.sections ?? []) {
+      if (sec.type !== "actions" && sec.type !== "startup") continue
+      for (const act of (sec as { actions: DirectionAction[] }).actions) {
+        if (act.type === "INTERRUPT_IF" && act.templateName && (act.conditionType === "TEMPLATE_FOUND" || act.conditionType === "TEMPLATE_NOT_FOUND")) {
+          if (!ct.find((t) => t.name === act.templateName)) ct.push({ name: act.templateName!, region: act.region })
+        }
+      }
     }
   }
 
@@ -123,6 +238,8 @@ export async function handleCustomMacroTick(
   for (const pb of (macro.parallelBlocks ?? [])) {
     let pbs = exState.parallelBlockStates.get(pb.id)
     if (!pbs) { pbs = { triggered: false, sectionIndex: 0, actionsEmitted: false }; exState.parallelBlockStates.set(pb.id, pbs) }
+
+    if (pb.triggerAfterBlockId && !pbs.armed) continue
 
     const condResult = _evalCond(pb.trigger)
     if (pbs.onCompleteDone && !condResult) pbs.onCompleteDone = false
@@ -156,6 +273,7 @@ export async function handleCustomMacroTick(
         }
       }
       pbs.triggered = false; pbs.sectionIndex = 0; pbs.actionsEmitted = false; pbs.onCompleteDone = true
+      if (pb.triggerAfterBlockId) pbs.armed = false
       macroExecStates.set(instanceId, exState)
     }
   }
@@ -186,14 +304,88 @@ export async function handleCustomMacroTick(
           return obj("unstuck", "EXECUTE_ACTIONS", { actions: unstuckActions(nav, dirsActions) })
         }
       } else { nav.stuckTicks = 0; nav.lastVal = curVal }
+
+      for (const cond of block.exitConditions ?? []) {
+        if (!cond.earlyExit || cond.type === "NONE") continue
+        const earlyResult = _evalCond(cond)
+        const earlyTriggered = cond.branchOnResult ? true : earlyResult
+        if (earlyTriggered) {
+          let nextIds: string[]
+          if (cond.branchOnResult && cond.splitByCharacterType) {
+            const field = earlyResult
+              ? (characterType === "FISICO" ? "nextBlockIdsTrueFisico"  : characterType === "MAGO" ? "nextBlockIdsTrueMago"  : null)
+              : (characterType === "FISICO" ? "nextBlockIdsFalseFisico" : characterType === "MAGO" ? "nextBlockIdsFalseMago" : null)
+            nextIds = field ? (cond[field] ?? []) : []
+          } else if (cond.branchOnResult) {
+            nextIds = earlyResult ? (cond.nextBlockIdsTrue ?? []) : (cond.nextBlockIdsFalse ?? [])
+          } else {
+            nextIds = _resolve(cond)
+          }
+          bst.navigating = undefined
+          const isLoop = nextIds.length === 1 && nextIds[0] === LOOP_SENTINEL
+          if (isLoop) {
+            exState.activeBlocks.set(blockId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
+          } else {
+            if (cond.clearOthers) exState.activeBlocks.clear()
+            else exState.activeBlocks.delete(blockId)
+            for (const nextId of nextIds) {
+              const next = macro.execBlocks.find((b) => b.id === nextId)
+              if (next && _match(next) && !exState.activeBlocks.has(nextId)) {
+                exState.activeBlocks.set(nextId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
+              }
+            }
+          }
+          armTriggeredBlocks(blockId)
+          macroExecStates.set(instanceId, exState)
+          return idle()
+        }
+      }
+
       macroExecStates.set(instanceId, exState)
       return idle()
     }
 
     const exitConds = block.exitConditions ?? []
 
+    // Checa interrupções (earlyExit) — avaliam mesmo durante navegação/ações
     for (const cond of exitConds) {
-      if (cond.type === "NONE") continue
+      if (!cond.earlyExit || cond.type === "NONE") continue
+      const result = _evalCond(cond)
+      const triggered = cond.branchOnResult ? true : result
+      if (triggered) {
+        let nextIds: string[]
+        if (cond.branchOnResult && cond.splitByCharacterType) {
+          const field = result
+            ? (characterType === "FISICO" ? "nextBlockIdsTrueFisico"  : characterType === "MAGO" ? "nextBlockIdsTrueMago"  : null)
+            : (characterType === "FISICO" ? "nextBlockIdsFalseFisico" : characterType === "MAGO" ? "nextBlockIdsFalseMago" : null)
+          nextIds = field ? (cond[field] ?? []) : []
+        } else if (cond.branchOnResult) {
+          nextIds = result ? (cond.nextBlockIdsTrue ?? []) : (cond.nextBlockIdsFalse ?? [])
+        } else {
+          nextIds = _resolve(cond)
+        }
+        bst.navigating = undefined
+        const isLoop = nextIds.length === 1 && nextIds[0] === LOOP_SENTINEL
+        if (isLoop) {
+          exState.activeBlocks.set(blockId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
+        } else {
+          if (cond.clearOthers) exState.activeBlocks.clear()
+          else exState.activeBlocks.delete(blockId)
+          for (const nextId of nextIds) {
+            const next = macro.execBlocks.find((b) => b.id === nextId)
+            if (next && _match(next) && !exState.activeBlocks.has(nextId)) {
+              exState.activeBlocks.set(nextId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
+            }
+          }
+        }
+        armTriggeredBlocks(blockId)
+        macroExecStates.set(instanceId, exState)
+        return idle()
+      }
+    }
+
+    for (const cond of exitConds) {
+      if (cond.type === "NONE" || cond.earlyExit) continue
       const result    = _evalCond(cond)
       const triggered = cond.branchOnResult ? true : result
       if (triggered) {
@@ -225,6 +417,7 @@ export async function handleCustomMacroTick(
             }
           }
         }
+        armTriggeredBlocks(blockId)
         macroExecStates.set(instanceId, exState)
         return idle()
       }
@@ -288,6 +481,32 @@ export async function handleCustomMacroTick(
           continue blockLoop
         }
 
+        for (const act of sec.actions) {
+          if (act.type !== "INTERRUPT_IF" || !act.nextBlockId) continue
+          const ct2 = act.conditionType ?? "TEMPLATE_FOUND"
+          let condMet = false
+          if (ct2 === "TEMPLATE_FOUND") condMet = templateResults[act.templateName ?? ""] === true
+          else if (ct2 === "TEMPLATE_NOT_FOUND") condMet = templateResults[act.templateName ?? ""] === false
+          else if (ct2 === "COORDINATES_EXACT") condMet = curX === (act.x ?? 0) && curY === (act.y ?? 0)
+          else if (ct2 === "COORDINATES_TOLERANCE") { const tol = act.tolerance ?? 0; condMet = Math.abs(curX - (act.x ?? 0)) <= tol && Math.abs(curY - (act.y ?? 0)) <= tol }
+          else if (ct2 === "COORDINATES_NOT_EQUAL") { const tol = act.tolerance ?? 0; condMet = tol > 0 ? (Math.abs(curX - (act.x ?? 0)) > tol || Math.abs(curY - (act.y ?? 0)) > tol) : (curX !== (act.x ?? 0) || curY !== (act.y ?? 0)) }
+          else if (ct2 === "COORD_EQ_X") condMet = curX === (act.x ?? 0)
+          else if (ct2 === "COORD_EQ_Y") condMet = curY === (act.y ?? 0)
+          else if (ct2 === "COORD_NEQ_X") condMet = curX !== (act.x ?? 0)
+          else if (ct2 === "COORD_NEQ_Y") condMet = curY !== (act.y ?? 0)
+          else if (ct2 === "COORD_GT_X") condMet = curX > (act.x ?? 0)
+          else if (ct2 === "COORD_LT_X") condMet = curX < (act.x ?? 0)
+          else if (ct2 === "COORD_GT_Y") condMet = curY > (act.y ?? 0)
+          else if (ct2 === "COORD_LT_Y") condMet = curY < (act.y ?? 0)
+          if (condMet) {
+            exState.activeBlocks.delete(blockId)
+            const next = macro.execBlocks.find((b) => b.id === act.nextBlockId)
+            if (next && _match(next)) exState.activeBlocks.set(act.nextBlockId!, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
+            armTriggeredBlocks(blockId)
+            macroExecStates.set(instanceId, exState)
+            return idle()
+          }
+        }
         if (!bst.actionsEmitted && sec.actions.length > 0) {
           bst.actionsEmitted = true; macroExecStates.set(instanceId, exState)
           return obj(`actions-${block.id}-${sec.id}`, "EXECUTE_ACTIONS", { actions: sec.actions })
@@ -403,6 +622,7 @@ export async function handleCustomMacroTick(
           }
         }
       }
+      armTriggeredBlocks(blockId)
       macroExecStates.set(instanceId, exState)
       return idle()
     }
