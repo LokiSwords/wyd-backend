@@ -1,9 +1,12 @@
 import fs from "fs"
 import path from "path"
+import { fileURLToPath } from "url"
 
 const MAP_SIZE = 4096
 let data: Buffer | null = null
 
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
 const defaultPath = path.resolve(__dirname, "../../../data/HeightMap.dat")
 
 export function loadHeightMap(filePath?: string): boolean {
