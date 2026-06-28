@@ -12,11 +12,11 @@ export const TickBodySchema = z.object({
 })
 export type TickBody = z.infer<typeof TickBodySchema>
 
-// ── Directional ────────────────────────────────────────────────────────────────
+// ── Actions ───────────────────────────────────────────────────────────────────
 
 export interface ClickPoint { x: number; y: number }
 
-export type DirectionActionType = "MOVE_MOUSE" | "MOVE_MOUSE_BY" | "MIDDLE_DOWN" | "MIDDLE_UP" | "PRESS_KEY" | "KEY_DOWN" | "KEY_UP" | "MOVE_TO_TEMPLATE" | "WAIT" | "CLICK_UNTIL_IMAGE" | "WAIT_FOR_IMAGE" | "INTERRUPT_IF" | "SKIP_IF" | "SPOT_FINAL"
+export type DirectionActionType = "MOVE_MOUSE" | "MOVE_MOUSE_BY" | "MIDDLE_DOWN" | "MIDDLE_UP" | "PRESS_KEY" | "KEY_DOWN" | "KEY_UP" | "MOVE_TO_TEMPLATE" | "INTERACT_NPC" | "NAVIGATE_TO" | "NAVIGATE_PATH" | "WAIT" | "CLICK_UNTIL_IMAGE" | "WAIT_FOR_IMAGE" | "INTERRUPT_IF" | "SKIP_IF" | "SPOT_FINAL"
 export interface DirectionAction {
   type:           DirectionActionType
   x?:             number; y?: number
@@ -31,26 +31,17 @@ export interface DirectionAction {
   tolerance?:     number
   nextBlockId?:   string
   skipCount?:     number
+  npcName?:       string
   count?:         number
-}
-
-export interface DirectionalClicks {
-  xPlus: ClickPoint; xMinus: ClickPoint
-  yPlus: ClickPoint; yMinus: ClickPoint
-}
-export interface DirectionalActions {
-  xPlus: DirectionAction[]; xMinus: DirectionAction[]
-  yPlus: DirectionAction[]; yMinus: DirectionAction[]
 }
 
 // ── Route waypoints ────────────────────────────────────────────────────────────
 
 export interface WaypointStep {
   type?: "waypoint"
-  axis: "X" | "Y"; target: number
+  axis: "X" | "Y" | "XY"; target: number
   op: ">=" | "<=" | "="
-  direction?: "xPlus" | "xMinus" | "yPlus" | "yMinus"
-  zone?: { xMin: number; xMax: number; yMin: number; yMax: number }
+  targetX?: number; targetY?: number
 }
 export interface ActionRouteStep {
   type: "action"
@@ -61,8 +52,6 @@ export type RouteWaypoint = WaypointStep | ActionRouteStep
 // ── Dragon Field ───────────────────────────────────────────────────────────────
 
 export interface DragonFieldRoute {
-  directionalClicks:  DirectionalClicks
-  directionalActions: DirectionalActions
   waypoints:          RouteWaypoint[]
   ligarMacro?:        DirectionAction[]
   desligarMacro?:     DirectionAction[]
@@ -72,21 +61,10 @@ export interface DragonFieldConfig { destX: number; destY: number }
 
 // ── Navigation state ───────────────────────────────────────────────────────────
 
-export interface NavRunning {
-  axis:       "X" | "Y"
-  target:     number
-  op?:        ">=" | "<=" | "="
-  tolerance?: number
-  advance:    "waypoint" | "destPhase"
-  lastVal:    number | null
-  stuckTicks: number
-  runActions: DirectionAction[]
-}
 export interface NavState {
   waypointIndex: number
   destPhase?:    0 | 1 | 2 | 3
   startupDone?:  boolean
-  navigating?:   NavRunning
 }
 
 // ── Exit conditions ────────────────────────────────────────────────────────────
@@ -111,9 +89,6 @@ export interface ExitCondition {
 }
 
 // ── Macro structure ────────────────────────────────────────────────────────────
-
-export interface DirectionalCfgEntry { clickPoint: ClickPoint; actions: DirectionAction[] }
-export type GlobalBlock = { id: string; type: "directional"; config: { xPlus: DirectionalCfgEntry; xMinus: DirectionalCfgEntry; yPlus: DirectionalCfgEntry; yMinus: DirectionalCfgEntry } }
 
 export type ExecSection =
   | { id: string; type: "startup";       actions: DirectionAction[] }
@@ -142,7 +117,6 @@ export interface ParallelBlock {
 export interface CustomMacro {
   id:              string
   name:            string
-  globalBlocks:    GlobalBlock[]
   execBlocks:      ExecBlock[]
   parallelBlocks?: ParallelBlock[]
 }
@@ -155,7 +129,6 @@ export interface BlockExecState {
   actionsEmitted:      boolean
   destPhase?:          0 | 1 | 2 | 3
   monitorTriggered?:   boolean
-  navigating?:         NavRunning
   lastMonitorCheckAt?: number
 }
 

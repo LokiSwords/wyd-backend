@@ -2,13 +2,12 @@ import { eq }           from "drizzle-orm"
 import { db }           from "../../db"
 import { macros }       from "../../db/schema"
 import type {
-  CustomMacro, GlobalBlock, ExecSection, ExitCondition, RouteWaypoint, DirectionAction,
-  DirectionalClicks, DirectionalActions, MacroExecState, BlockExecState,
-  CheckTemplate, Objective, ClickPoint,
+  CustomMacro, ExecSection, ExitCondition, RouteWaypoint, DirectionAction,
+  MacroExecState, BlockExecState,
+  CheckTemplate, Objective,
 } from "./types"
 import { LOOP_SENTINEL }  from "./types"
 import { macroExecStates }                                  from "./state"
-import { clickForDirection, actionsForDirection, unstuckActions, STOP_RUN_ACTIONS } from "./navigation"
 
 // ── Variable resolution ───────────────────────────────────────────────────────
 
@@ -56,12 +55,8 @@ function resolveConfigVars(macro: CustomMacro, vars: Record<string, unknown>): v
       if (sec.type === "route") {
         for (const wp of (sec as { waypoints?: RouteWaypoint[] }).waypoints ?? []) {
           if ("target" in wp) wp.target = resolveVal(wp.target, vars)
-          if ("zone" in wp && wp.zone) {
-            wp.zone.xMin = resolveVal(wp.zone.xMin, vars)
-            wp.zone.xMax = resolveVal(wp.zone.xMax, vars)
-            wp.zone.yMin = resolveVal(wp.zone.yMin, vars)
-            wp.zone.yMax = resolveVal(wp.zone.yMax, vars)
-          }
+          if ("targetX" in wp) wp.targetX = resolveVal(wp.targetX, vars)
+          if ("targetY" in wp) wp.targetY = resolveVal(wp.targetY, vars)
           if ("actions" in wp && Array.isArray(wp.actions)) {
             resolveActions(wp.actions as unknown as Record<string, unknown>[], vars)
           }
@@ -80,13 +75,6 @@ function resolveConfigVars(macro: CustomMacro, vars: Record<string, unknown>): v
     resolveRegion(t.region, vars)
     for (const sec of pb.sections ?? []) {
       if (sec.type === "actions") resolveActions((sec as unknown as { actions?: Record<string, unknown>[] }).actions ?? [], vars)
-    }
-  }
-  for (const gb of macro.globalBlocks ?? []) {
-    if (gb.type === "directional") {
-      for (const dir of ["xPlus", "xMinus", "yPlus", "yMinus"] as const) {
-        resolveActions((gb.config[dir].actions as unknown as Record<string, unknown>[]) ?? [], vars)
-      }
     }
   }
 }
@@ -169,14 +157,6 @@ export async function handleCustomMacroTick(
   resolveConfigVars(macro, clientConfig ?? {})
 
   if (!macro.execBlocks?.length) return idle()
-
-  const dirGlobal = macro.globalBlocks?.find((b): b is GlobalBlock => b.type === "directional")
-  const dirs: DirectionalClicks = dirGlobal
-    ? { xPlus: dirGlobal.config.xPlus.clickPoint, xMinus: dirGlobal.config.xMinus.clickPoint, yPlus: dirGlobal.config.yPlus.clickPoint, yMinus: dirGlobal.config.yMinus.clickPoint }
-    : { xPlus: {x:0,y:0}, xMinus: {x:0,y:0}, yPlus: {x:0,y:0}, yMinus: {x:0,y:0} }
-  const dirsActions: DirectionalActions = dirGlobal
-    ? { xPlus: dirGlobal.config.xPlus.actions, xMinus: dirGlobal.config.xMinus.actions, yPlus: dirGlobal.config.yPlus.actions, yMinus: dirGlobal.config.yMinus.actions }
-    : { xPlus: [], xMinus: [], yPlus: [], yMinus: [] }
 
   let exState = macroExecStates.get(instanceId)
   if (!exState || exState.macroId !== macroId) {
@@ -285,66 +265,6 @@ export async function handleCustomMacroTick(
     const block = macro.execBlocks.find((b) => b.id === blockId)
     if (!block) { exState.activeBlocks.delete(blockId); continue }
 
-    if (bst.navigating) {
-      const nav    = bst.navigating
-      const curVal = nav.axis === "X" ? curX : curY
-      const navDone = nav.op ? satisfiesOp(curVal, nav.op, nav.target) : Math.abs(curVal - nav.target) <= (nav.tolerance ?? 0)
-      if (navDone) {
-        bst.navigating = undefined
-        // "waypoint": não avança aqui — próximo tick cai no check normal do waypoint
-        // que verifica zona antes de incrementar waypointIndex
-        if (nav.advance !== "waypoint") bst.destPhase = ((bst.destPhase ?? 0) + 1) as 0 | 1 | 2 | 3
-        macroExecStates.set(instanceId, exState)
-        return obj("stop-run", "EXECUTE_ACTIONS", { actions: STOP_RUN_ACTIONS })
-      }
-      if (curVal === nav.lastVal) {
-        nav.stuckTicks++
-        if (nav.stuckTicks >= 10) {
-          nav.stuckTicks = 0; macroExecStates.set(instanceId, exState)
-          return obj("unstuck", "EXECUTE_ACTIONS", { actions: unstuckActions(nav, dirsActions) })
-        }
-      } else { nav.stuckTicks = 0; nav.lastVal = curVal }
-
-      for (const cond of block.exitConditions ?? []) {
-        if (!cond.earlyExit || cond.type === "NONE") continue
-        const earlyResult = _evalCond(cond)
-        const earlyTriggered = cond.branchOnResult ? true : earlyResult
-        if (earlyTriggered) {
-          let nextIds: string[]
-          if (cond.branchOnResult && cond.splitByCharacterType) {
-            const field = earlyResult
-              ? (characterType === "FISICO" ? "nextBlockIdsTrueFisico"  : characterType === "MAGO" ? "nextBlockIdsTrueMago"  : null)
-              : (characterType === "FISICO" ? "nextBlockIdsFalseFisico" : characterType === "MAGO" ? "nextBlockIdsFalseMago" : null)
-            nextIds = field ? (cond[field] ?? []) : []
-          } else if (cond.branchOnResult) {
-            nextIds = earlyResult ? (cond.nextBlockIdsTrue ?? []) : (cond.nextBlockIdsFalse ?? [])
-          } else {
-            nextIds = _resolve(cond)
-          }
-          bst.navigating = undefined
-          const isLoop = nextIds.length === 1 && nextIds[0] === LOOP_SENTINEL
-          if (isLoop) {
-            exState.activeBlocks.set(blockId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
-          } else {
-            if (cond.clearOthers) exState.activeBlocks.clear()
-            else exState.activeBlocks.delete(blockId)
-            for (const nextId of nextIds) {
-              const next = macro.execBlocks.find((b) => b.id === nextId)
-              if (next && _match(next) && !exState.activeBlocks.has(nextId)) {
-                exState.activeBlocks.set(nextId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
-              }
-            }
-          }
-          armTriggeredBlocks(blockId)
-          macroExecStates.set(instanceId, exState)
-          return idle()
-        }
-      }
-
-      macroExecStates.set(instanceId, exState)
-      return idle()
-    }
-
     const exitConds = block.exitConditions ?? []
 
     // Checa interrupções (earlyExit) — avaliam mesmo durante navegação/ações
@@ -364,7 +284,6 @@ export async function handleCustomMacroTick(
         } else {
           nextIds = _resolve(cond)
         }
-        bst.navigating = undefined
         const isLoop = nextIds.length === 1 && nextIds[0] === LOOP_SENTINEL
         if (isLoop) {
           exState.activeBlocks.set(blockId, { sectionIndex: 0, waypointIndex: 0, actionsEmitted: false })
@@ -529,39 +448,27 @@ export async function handleCustomMacroTick(
           const dp = bst.destPhase ?? 0
 
           if (dp === 0) {
-            const runActs = actionsForDirection(dirsActions, "X", curX, destX)
-            if (runActs.length > 0) {
-              bst.navigating = { axis: "X", target: destX, tolerance: 10, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions: runActs }
-              macroExecStates.set(instanceId, exState)
-              return obj("dest-run-x", "NAVIGATE_RUN", { actions: runActs, axis: "X", target: destX, tolerance: 10 })
-            }
-            bst.destPhase = 1; macroExecStates.set(instanceId, exState); return idle()
+            const { findPath } = await import("./heightmap")
+            const path = findPath(curX, curY, destX, destY)
+            bst.destPhase = 1; macroExecStates.set(instanceId, exState)
+            return obj("dest-navigate", "EXECUTE_ACTIONS", {
+              actions: [{ type: "NAVIGATE_PATH", path, targetX: destX, targetY: destY }]
+            })
           }
 
           if (dp === 1) {
-            const runActs = actionsForDirection(dirsActions, "Y", curY, destY)
-            if (runActs.length > 0) {
-              bst.navigating = { axis: "Y", target: destY, tolerance: 10, advance: "destPhase", lastVal: null, stuckTicks: 0, runActions: runActs }
-              macroExecStates.set(instanceId, exState)
-              return obj("dest-run-y", "NAVIGATE_RUN", { actions: runActs, axis: "Y", target: destY, tolerance: 10 })
+            const atExact = Math.abs(curX - destX) + Math.abs(curY - destY) <= 3
+            if (atExact) {
+              bst.destPhase = 2; macroExecStates.set(instanceId, exState)
+              const mcSec = block.sections.find((s): s is Extract<ExecSection, { type: "macro-control" }> => s.type === "macro-control")
+              if ((mcSec?.ligarMacro?.length ?? 0) > 0) return obj("ligar-macro", "EXECUTE_ACTIONS", { actions: mcSec!.ligarMacro })
+              bst.sectionIndex++; bst.waypointIndex = 0; bst.destPhase = undefined; continue
             }
-            bst.destPhase = 2; macroExecStates.set(instanceId, exState); return idle()
+            // Ainda não chegou, tentar de novo
+            bst.destPhase = 0; macroExecStates.set(instanceId, exState); return idle()
           }
 
-          if (dp === 3) { bst.sectionIndex++; bst.waypointIndex = 0; bst.destPhase = undefined; continue }
-
-          const atExact = curX === destX && curY === destY
-          if (atExact) {
-            bst.destPhase = 3; macroExecStates.set(instanceId, exState)
-            const mcSec = block.sections.find((s): s is Extract<ExecSection, { type: "macro-control" }> => s.type === "macro-control")
-            if ((mcSec?.ligarMacro?.length ?? 0) > 0) return obj("ligar-macro", "EXECUTE_ACTIONS", { actions: mcSec!.ligarMacro })
-            bst.sectionIndex++; bst.waypointIndex = 0; bst.destPhase = undefined; continue
-          }
-
-          const atDestX  = curX === destX
-          const clickPos = atDestX ? clickForDirection(dirs, "Y", curY, destY) : clickForDirection(dirs, "X", curX, destX)
-          macroExecStates.set(instanceId, exState)
-          return obj(`dest-tap-${atDestX ? "Y" : "X"}`, "GO_TO_LOCATION", { clickX: clickPos.x, clickY: clickPos.y })
+          if (dp === 2) { bst.sectionIndex++; bst.waypointIndex = 0; bst.destPhase = undefined; continue }
         }
 
         const wp = wps[bst.waypointIndex]
@@ -569,32 +476,23 @@ export async function handleCustomMacroTick(
           bst.waypointIndex++; macroExecStates.set(instanceId, exState)
           return obj(`route-action-${bst.waypointIndex}`, "EXECUTE_ACTIONS", { actions: wp.actions })
         }
-        const curVal = wp.axis === "X" ? curX : curY
-        if (satisfiesOp(curVal, wp.op, wp.target)) {
-          if (wp.zone) {
-            const { xMin, xMax, yMin, yMax } = wp.zone
-            const inZone = curX >= xMin && curX <= xMax && curY >= yMin && curY <= yMax
-            if (!inZone) {
-              let clickPos: ClickPoint
-              if      (curX < xMin) clickPos = dirs.xPlus
-              else if (curX > xMax) clickPos = dirs.xMinus
-              else if (curY < yMin) clickPos = dirs.yPlus
-              else                  clickPos = dirs.yMinus
-              macroExecStates.set(instanceId, exState)
-              return obj(`zone-return-${bst.waypointIndex}`, "GO_TO_LOCATION", { clickX: clickPos.x, clickY: clickPos.y })
-            }
+        if (wp.axis === "XY") {
+          const atXY = Math.abs(curX - (wp.targetX ?? 0)) + Math.abs(curY - (wp.targetY ?? 0)) <= 3
+          if (atXY) { bst.waypointIndex++; macroExecStates.set(instanceId, exState); return idle() }
+        } else {
+          const curVal = wp.axis === "X" ? curX : curY
+          if (satisfiesOp(curVal, wp.op, wp.target)) {
+            bst.waypointIndex++; macroExecStates.set(instanceId, exState); return idle()
           }
-          bst.waypointIndex++; macroExecStates.set(instanceId, exState); return idle()
         }
-        if (wp.op !== "=") {
-          const actions = wp.direction ? (dirsActions[wp.direction as keyof typeof dirsActions] ?? []) : actionsForDirection(dirsActions, wp.axis, curVal, wp.target)
-          bst.navigating = { axis: wp.axis, target: wp.target, op: wp.op, advance: "waypoint", lastVal: null, stuckTicks: 0, runActions: actions }
-          macroExecStates.set(instanceId, exState)
-          return obj(`route-run-${bst.waypointIndex}`, "NAVIGATE_RUN", { actions, axis: wp.axis, target: wp.target, op: wp.op })
-        }
-        const clickPos = clickForDirection(dirs, wp.axis, curVal, wp.target)
+        const navTargetX = wp.axis === "XY" ? (wp.targetX ?? 0) : wp.axis === "X" ? wp.target : curX
+        const navTargetY = wp.axis === "XY" ? (wp.targetY ?? 0) : wp.axis === "Y" ? wp.target : curY
+        const { findPath: fp } = await import("./heightmap")
+        const navPath = fp(curX, curY, navTargetX, navTargetY)
         macroExecStates.set(instanceId, exState)
-        return obj(`route-nav-${bst.waypointIndex}`, "GO_TO_LOCATION", { clickX: clickPos.x, clickY: clickPos.y })
+        return obj(`route-nav-${bst.waypointIndex}`, "EXECUTE_ACTIONS", {
+          actions: [{ type: "NAVIGATE_PATH", path: navPath, targetX: navTargetX, targetY: navTargetY }]
+        })
       }
 
       if (sec.type === "macro-control") { bst.sectionIndex++; continue }

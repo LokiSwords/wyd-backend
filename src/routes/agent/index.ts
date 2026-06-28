@@ -50,7 +50,7 @@ app.post("/test-direction", async (c) => {
     proc.stdin?.write(JSON.stringify(actions))
     proc.stdin?.end()
 
-    const timer = setTimeout(() => { proc.kill(); done(false, "timeout") }, 15000)
+    const timer = setTimeout(() => { proc.kill(); done(false, "timeout") }, 120000)
     proc.on("close", () => clearTimeout(timer))
   })
 })

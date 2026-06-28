@@ -13,6 +13,7 @@ process.on("unhandledRejection", (reason) => {
   console.error("[FATAL] unhandledRejection:", reason)
 })
 
+import { loadHeightMap }                        from "./routes/agent/heightmap"
 import authRoutes                              from "./routes/auth"
 import agentRoutes                             from "./routes/agent"
 import macrosRoutes                            from "./routes/macros"
@@ -21,6 +22,8 @@ import { templateRoutes, adminTemplateRoutes } from "./routes/templates"
 import { db }          from "./db"
 import { activeSessions, passwordResetCodes } from "./db/schema"
 import { lt, sql }     from "drizzle-orm"
+
+loadHeightMap()
 
 const app = new Hono()
 
@@ -56,6 +59,13 @@ app.get("/health", async (c) => {
   } catch (e) {
     return c.json({ ok: false, error: "database unavailable" }, 503)
   }
+})
+
+app.post("/agent/compute-path", async (c) => {
+  const { fromX, fromY, toX, toY } = await c.req.json<{ fromX: number; fromY: number; toX: number; toY: number }>()
+  const { findPath } = await import("./routes/agent/heightmap")
+  const path = findPath(fromX, fromY, toX, toY)
+  return c.json({ path })
 })
 
 app.route("/auth",            authRoutes)
