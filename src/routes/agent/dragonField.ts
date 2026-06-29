@@ -82,7 +82,7 @@ export async function handleDragonFieldTick(
     const { findPath } = await import("./heightmap")
     const wpPath = findPath(curX, curY, navTargetX, navTargetY)
     navStates.set(instanceId, state)
-    return st({ objectiveId: label, objectiveType: "EXECUTE_ACTIONS", payload: { actions: [{ type: "NAVIGATE_PATH", path: wpPath, targetX: navTargetX, targetY: navTargetY }] } })
+    return st({ objectiveId: label, objectiveType: "EXECUTE_ACTIONS", payload: { actions: [{ type: "NAVIGATE_PATH", path: wpPath, targetX: navTargetX, targetY: navTargetY, preciseEnd: wp.preciseEnd ?? false }] } })
   }
 
   if (!cfg.destX || !cfg.destY) {

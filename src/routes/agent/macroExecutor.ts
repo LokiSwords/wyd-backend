@@ -477,7 +477,8 @@ export async function handleCustomMacroTick(
           return obj(`route-action-${bst.waypointIndex}`, "EXECUTE_ACTIONS", { actions: wp.actions })
         }
         if (wp.axis === "XY") {
-          const atXY = Math.abs(curX - (wp.targetX ?? 0)) + Math.abs(curY - (wp.targetY ?? 0)) <= 3
+          const tol = wp.preciseEnd ? 0 : 3
+          const atXY = Math.abs(curX - (wp.targetX ?? 0)) + Math.abs(curY - (wp.targetY ?? 0)) <= tol
           if (atXY) { bst.waypointIndex++; macroExecStates.set(instanceId, exState); return idle() }
         } else {
           const curVal = wp.axis === "X" ? curX : curY
@@ -491,7 +492,7 @@ export async function handleCustomMacroTick(
         const navPath = fp(curX, curY, navTargetX, navTargetY)
         macroExecStates.set(instanceId, exState)
         return obj(`route-nav-${bst.waypointIndex}`, "EXECUTE_ACTIONS", {
-          actions: [{ type: "NAVIGATE_PATH", path: navPath, targetX: navTargetX, targetY: navTargetY }]
+          actions: [{ type: "NAVIGATE_PATH", path: navPath, targetX: navTargetX, targetY: navTargetY, preciseEnd: wp.preciseEnd ?? false }]
         })
       }
 

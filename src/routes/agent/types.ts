@@ -42,6 +42,7 @@ export interface WaypointStep {
   axis: "X" | "Y" | "XY"; target: number
   op: ">=" | "<=" | "="
   targetX?: number; targetY?: number
+  preciseEnd?: boolean
 }
 export interface ActionRouteStep {
   type: "action"
