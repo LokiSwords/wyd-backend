@@ -17,6 +17,15 @@ const MAX_SIZE   = 2 * 1024 * 1024  // 2 MB
 export const templateRoutes = new Hono()
 templateRoutes.use("*", authMiddleware)
 
+// GET /templates — listagem (somente sysadmin, via licença — o editor não tem o JWT admin em escopo)
+templateRoutes.get("/", (c) => {
+  const { isSysAdmin } = c.get("auth")
+  if (!isSysAdmin) return c.json({ error: "Sem permissão." }, 403)
+
+  const files = readdirSync(TEMPLATES_DIR).filter((f) => VALID_NAME.test(f))
+  return c.json(files)
+})
+
 templateRoutes.get("/:name", (c) => {
   const name = basename(c.req.param("name"))
   if (!VALID_NAME.test(name)) return c.json({ error: "Nome inválido." }, 400)
