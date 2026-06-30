@@ -16,7 +16,7 @@ export type TickBody = z.infer<typeof TickBodySchema>
 
 export interface ClickPoint { x: number; y: number }
 
-export type DirectionActionType = "MOVE_MOUSE" | "MOVE_MOUSE_BY" | "MIDDLE_DOWN" | "MIDDLE_UP" | "PRESS_KEY" | "KEY_DOWN" | "KEY_UP" | "MOVE_TO_TEMPLATE" | "INTERACT_NPC" | "NAVIGATE_TO" | "NAVIGATE_PATH" | "WAIT" | "CLICK_UNTIL_IMAGE" | "WAIT_FOR_IMAGE" | "INTERRUPT_IF" | "SKIP_IF" | "SPOT_FINAL"
+export type DirectionActionType = "MOVE_MOUSE" | "MOVE_MOUSE_BY" | "MIDDLE_DOWN" | "MIDDLE_UP" | "PRESS_KEY" | "KEY_DOWN" | "KEY_UP" | "MOVE_TO_TEMPLATE" | "INTERACT_NPC" | "NAVIGATE_TO" | "NAVIGATE_PATH" | "WAIT" | "CLICK_UNTIL_IMAGE" | "WAIT_FOR_IMAGE"
 export interface DirectionAction {
   type:           DirectionActionType
   x?:             number; y?: number
@@ -27,10 +27,6 @@ export interface DirectionAction {
   region?:        { x: number; y: number; w: number; h: number }
   timeoutMs?:     number
   moveAfterX?:    number; moveAfterY?: number
-  conditionType?: "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "COORDINATES_NOT_EQUAL" | "COORD_EQ_X" | "COORD_EQ_Y" | "COORD_NEQ_X" | "COORD_NEQ_Y" | "COORD_GT_X" | "COORD_LT_X" | "COORD_GT_Y" | "COORD_LT_Y"
-  tolerance?:     number
-  nextBlockId?:   string
-  skipCount?:     number
   npcName?:       string
   count?:         number
 }
@@ -68,85 +64,78 @@ export interface NavState {
   startupDone?:  boolean
 }
 
-// ── Exit conditions ────────────────────────────────────────────────────────────
+// ── Condições (reusadas por GOTO_IF e por triggers de fluxo paralelo) ──────────
 
-export type ExitConditionType = "NONE" | "SPOT_FINAL" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "COORDINATES_NOT_EQUAL" | "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND"
+export type ConditionType = "NONE" | "SPOT_FINAL" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "COORDINATES_NOT_EQUAL" | "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND" | "COORD_EQ_X" | "COORD_EQ_Y" | "COORD_NEQ_X" | "COORD_NEQ_Y" | "COORD_GT_X" | "COORD_LT_X" | "COORD_GT_Y" | "COORD_LT_Y" | "CHARACTER_IS"
 
-export interface ExitCondition {
-  id:            string
-  type:          ExitConditionType
-  x?:            number; y?: number; tolerance?: number
-  templateName?: string
-  region?:       { x: number; y: number; w: number; h: number }
-  earlyExit?:    boolean
-  nextBlockIds:  string[]
-  clearOthers?:  boolean
-  splitByCharacterType?:    boolean
-  nextBlockIdsFisico?:      string[]; nextBlockIdsMago?: string[]
-  branchOnResult?:          boolean
-  nextBlockIdsTrue?:        string[]; nextBlockIdsFalse?: string[]
-  nextBlockIdsTrueFisico?:  string[]; nextBlockIdsTrueMago?: string[]
-  nextBlockIdsFalseFisico?: string[]; nextBlockIdsFalseMago?: string[]
+export interface ConditionSpec {
+  type:           ConditionType
+  x?:             number; y?: number; tolerance?: number
+  templateName?:  string
+  region?:        { x: number; y: number; w: number; h: number }
+  characterType?: "FISICO" | "MAGO"
 }
 
-// ── Macro structure ────────────────────────────────────────────────────────────
+// ── Fluxo (substitui ExecBlock/ExecSection/ExitCondition) ──────────────────────
 
-export type ExecSection =
-  | { id: string; type: "startup";       actions: DirectionAction[] }
-  | { id: string; type: "route";         waypoints: RouteWaypoint[] }
-  | { id: string; type: "actions";       actions: DirectionAction[] }
-  | { id: string; type: "macro-control"; ligarMacro: DirectionAction[]; desligarMacro: DirectionAction[] }
+export type FlowItemType = "action" | "navigate" | "goto"
 
-export interface ExecBlock {
-  id:             string
-  name:           string
-  characterType?: "FISICO" | "MAGO" | null
-  sections:       ExecSection[]
-  exitConditions: ExitCondition[]
+export interface FlowItem {
+  id:       string
+  label?:   string
+  itemType: FlowItemType
+
+  // itemType === "action"
+  action?: DirectionAction
+
+  // itemType === "navigate" (mesmos campos do WaypointStep)
+  axis?:        "X" | "Y" | "XY"
+  target?:      number
+  op?:          ">=" | "<=" | "="
+  targetX?:     number; targetY?: number
+  preciseEnd?:  boolean
+
+  // itemType === "goto"
+  condition?:    ConditionSpec
+  ifTrueLabel?:  string
+  ifFalseLabel?: string
 }
 
-export interface ParallelBlock {
-  id:             string
-  name:           string
-  characterType?: "FISICO" | "MAGO" | null
-  trigger:        ExitCondition
-  sections:       ExecSection[]
-  onComplete?:    { clearMainFlow?: boolean; startBlockId?: string }
-  triggerAfterBlockId?: string
+export interface ParallelFlow {
+  id:                string
+  name:              string
+  characterType?:    "FISICO" | "MAGO" | null
+  trigger:           ConditionSpec
+  triggerAfterLabel?: string
+  flow:              FlowItem[]
+  onComplete?:       { gotoLabel?: string }
 }
 
 export interface CustomMacro {
   id:              string
   name:            string
-  execBlocks:      ExecBlock[]
-  parallelBlocks?: ParallelBlock[]
+  macroCategory?:  "DRAGON_FIELD" | "CUSTOM"
+  flow:            FlowItem[]
+  parallelBlocks?: ParallelFlow[]
 }
 
 // ── Execution state ────────────────────────────────────────────────────────────
 
-export interface BlockExecState {
-  sectionIndex:        number
-  waypointIndex:       number
-  actionsEmitted:      boolean
-  destPhase?:          0 | 1 | 2 | 3
-  monitorTriggered?:   boolean
+export interface ParallelFlowState {
+  triggered:       boolean
+  pointer:         number
+  actionsEmitted:  boolean
+  onCompleteDone?: boolean
+  armed?:          boolean
   lastMonitorCheckAt?: number
 }
 
-export interface ParallelBlockState {
-  triggered:       boolean
-  sectionIndex:    number
-  actionsEmitted:  boolean
-  onCompleteDone?: boolean
-  lastCheckedAt?:  number
-  armed?:          boolean
-}
-
 export interface MacroExecState {
-  macroId:             string
-  startupDone:         boolean
-  activeBlocks:        Map<string, BlockExecState>
-  parallelBlockStates: Map<string, ParallelBlockState>
+  macroId:        string
+  pointer:        number
+  actionsEmitted: boolean
+  lastMonitorCheckAt?: number
+  parallelStates: Map<string, ParallelFlowState>
 }
 
 export interface CheckTemplate { name: string; region?: { x: number; y: number; w: number; h: number } }
@@ -155,5 +144,3 @@ export type Objective = { objectiveId: string; objectiveType: string; payload: o
 // ── Constants ──────────────────────────────────────────────────────────────────
 
 export const SESSION_TTL_MS  = 60_000
-export const DEST_THRESHOLD  = 0
-export const LOOP_SENTINEL   = "__loop__"

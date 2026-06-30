@@ -11,41 +11,12 @@ app.use("*", authMiddleware)
 
 // ── Tipos ────────────────────────────────────────────────────────────────────
 
-export type ExitConditionType =
-  | "NONE"
-  | "SPOT_FINAL"
-  | "COORDINATES_EXACT"
-  | "COORDINATES_TOLERANCE"
-  | "TEMPLATE_FOUND"
-  | "TEMPLATE_NOT_FOUND"
-
-export interface ExitCondition {
-  id:            string
-  type:          ExitConditionType
-  x?:            number
-  y?:            number
-  tolerance?:    number
-  templateName?: string
-  region?:       { x: number; y: number; w: number; h: number }
-  nextBlockId:   string | null
-}
-
-export interface ParallelBlock {
-  id:          string
-  name:        string
-  trigger:     { type: ExitConditionType; templateName?: string; region?: { x: number; y: number; w: number; h: number } }
-  sections:    object[]
-  onComplete?: { clearMainFlow?: boolean; startBlockId?: string }
-}
-
 export interface CustomMacro {
   id:              string
   name:            string
   macroCategory?:  string
-  globalBlocks?:   object[]
-  execBlocks?:     object[]
-  parallelBlocks?: ParallelBlock[]
-  blocks?:         object[]
+  flow?:           object[]
+  parallelBlocks?: object[]
 }
 
 // Telas de sistema — não aparecem na listagem de macros
@@ -67,7 +38,7 @@ app.get("/", async (c) => {
       name:          r.name,
       screen:        r.screen,
       macroCategory: cfg.macroCategory ?? "CUSTOM",
-      blockCount:    cfg.execBlocks?.length ?? cfg.blocks?.length ?? 0,
+      blockCount:    cfg.flow?.length ?? 0,
       updatedAt:     r.updatedAt,
     }
   })
@@ -102,8 +73,7 @@ app.post("/", async (c) => {
     id,
     name:          name.trim(),
     macroCategory: macroCategory ?? "CUSTOM",
-    globalBlocks:  [],
-    execBlocks:    [],
+    flow:          [],
     parallelBlocks: [],
   }
 
@@ -126,10 +96,8 @@ app.put("/:id", async (c) => {
   const body = await c.req.json<{
     name?:           string
     macroCategory?:  string
-    globalBlocks?:   object[]
-    execBlocks?:     object[]
+    flow?:           object[]
     parallelBlocks?: object[]
-    blocks?:         object[]
   }>()
 
   const existing = row.config as CustomMacro
@@ -137,8 +105,7 @@ app.put("/:id", async (c) => {
     ...existing,
     name:           body.name           ?? existing.name,
     macroCategory:  body.macroCategory  ?? existing.macroCategory ?? "CUSTOM",
-    globalBlocks:   body.globalBlocks   ?? existing.globalBlocks  ?? [],
-    execBlocks:     body.execBlocks     ?? existing.execBlocks    ?? [],
+    flow:           body.flow           ?? existing.flow          ?? [],
     parallelBlocks: body.parallelBlocks ?? existing.parallelBlocks ?? [],
   }
 
