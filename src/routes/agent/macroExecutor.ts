@@ -107,8 +107,14 @@ function evalCondition(
       if (tol > 0) return Math.abs(curX - (cond.x ?? 0)) > tol || Math.abs(curY - (cond.y ?? 0)) > tol
       return curX !== (cond.x ?? 0) || curY !== (cond.y ?? 0)
     }
-    case "TEMPLATE_FOUND":     return templateResults[cond.templateName ?? ""] === true
-    case "TEMPLATE_NOT_FOUND": return templateResults[cond.templateName ?? ""] === false
+    case "TEMPLATE_FOUND": {
+      const names = [cond.templateName, ...((cond as any).templateNames ?? [])].filter(Boolean) as string[]
+      return names.some((n) => templateResults[n] === true)
+    }
+    case "TEMPLATE_NOT_FOUND": {
+      const names = [cond.templateName, ...((cond as any).templateNames ?? [])].filter(Boolean) as string[]
+      return names.length > 0 && names.every((n) => templateResults[n] === false)
+    }
     case "COORD_EQ_X":  return curX === (cond.x ?? 0)
     case "COORD_EQ_Y":  return curY === (cond.y ?? 0)
     case "COORD_NEQ_X": return curX !== (cond.x ?? 0)
@@ -127,8 +133,10 @@ function collectTemplatesFromFlow(flow: FlowItem[], ct: CheckTemplate[]): void {
   for (const item of flow) {
     if (item.itemType !== "goto" || !item.condition) continue
     const cond = item.condition
-    if (TEMPLATE_CONDITION_TYPES.includes(cond.type) && cond.templateName) {
-      if (!ct.find((t) => t.name === cond.templateName)) ct.push({ name: cond.templateName, region: cond.region })
+    if (!TEMPLATE_CONDITION_TYPES.includes(cond.type)) continue
+    const names = [cond.templateName, ...((cond as any).templateNames ?? [])].filter(Boolean) as string[]
+    for (const name of names) {
+      if (!ct.find((t) => t.name === name)) ct.push({ name, region: cond.region })
     }
   }
 }
