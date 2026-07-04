@@ -141,6 +141,84 @@ app.post("/tick", tickRateLimiter, async (c) => {
   }
 })
 
+// POST /agent/step — step model: agent calls when ready for next action (no fixed interval)
+app.post("/step", async (c) => {
+  const { license, instanceId } = c.get("auth")
+  const st = (obj: object) => c.json(obj)
+
+  let instanceExceeded = false
+
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${license.id}))`)
+
+    const now = new Date()
+
+    await tx.delete(activeSessions)
+      .where(and(eq(activeSessions.licenseId, license.id), lt(activeSessions.expiresAt, now)))
+
+    const [mySession] = await tx
+      .select()
+      .from(activeSessions)
+      .where(and(eq(activeSessions.licenseId, license.id), eq(activeSessions.instanceId, instanceId)))
+      .limit(1)
+
+    if (!mySession) {
+      const [{ total }] = await tx
+        .select({ total: count() })
+        .from(activeSessions)
+        .where(eq(activeSessions.licenseId, license.id))
+
+      if (total >= license.maxInstances) {
+        instanceExceeded = true
+        return
+      }
+    }
+
+    const newExpiry = new Date(Date.now() + SESSION_TTL_MS)
+    if (mySession) {
+      await tx.update(activeSessions).set({ expiresAt: newExpiry }).where(eq(activeSessions.id, mySession.id))
+    } else {
+      await tx.insert(activeSessions).values({ licenseId: license.id, instanceId, expiresAt: newExpiry })
+    }
+  })
+
+  if (instanceExceeded) return c.json({ error: "MAX_INSTANCES_EXCEEDED" }, 429)
+
+  const rawBody = await c.req.json().catch(() => null)
+  const parsed  = TickBodySchema.safeParse(rawBody)
+  if (!parsed.success) return c.json({ error: "Body inválido.", details: parsed.error.flatten() }, 400)
+  const body = parsed.data
+
+  if (processingTick.has(instanceId)) {
+    return st({ objectiveId: "idle", objectiveType: "IDLE", payload: {} })
+  }
+  processingTick.add(instanceId)
+  navStateLastSeen.set(instanceId, Date.now())
+
+  try {
+    if (body.macroId) {
+      console.log(`[step:macro:${instanceId.slice(0,8)}] macroId=%s pos=(%d,%d) dead=%s`, body.macroId, body.position.x, body.position.y, body.isDead)
+      try {
+        const result = await handleCustomMacroTick(instanceId, body.macroId, body.position, body.isDead, (body.templateResults ?? {}) as Record<string, boolean>, body.characterType, body.clientConfig as Record<string, unknown> | undefined)
+        console.log(`[step:macro:${instanceId.slice(0,8)}] → %s (%s)`, result.objectiveType, result.objectiveId)
+        return st(result)
+      } catch (err) {
+        console.error("[step] ERRO em handleCustomMacroTick:", err)
+        return st({ objectiveId: "idle", objectiveType: "IDLE", payload: {} })
+      }
+    }
+
+    try {
+      return await handleDragonFieldTick(instanceId, body, st as unknown as (obj: object) => Response)
+    } catch (err) {
+      console.error("[step] ERRO em handleDragonFieldTick:", err)
+      return st({ objectiveId: "idle", objectiveType: "IDLE", payload: {} })
+    }
+  } finally {
+    processingTick.delete(instanceId)
+  }
+})
+
 // POST /agent/error
 app.post("/error", async (c) => {
   const { instanceId } = c.get("auth")
