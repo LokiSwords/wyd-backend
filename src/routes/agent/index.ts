@@ -121,7 +121,7 @@ app.post("/tick", tickRateLimiter, async (c) => {
     if (body.macroId) {
       console.log(`[tick:macro:${instanceId.slice(0,8)}] macroId=%s pos=(%d,%d) dead=%s char=%s clientConfig=%o`, body.macroId, body.position.x, body.position.y, body.isDead, body.characterType ?? "null", body.clientConfig ?? null)
       try {
-        const result = await handleCustomMacroTick(instanceId, body.macroId, body.position, body.isDead, (body.templateResults ?? {}) as Record<string, boolean>, body.characterType, body.clientConfig as Record<string, unknown> | undefined)
+        const result = await handleCustomMacroTick(instanceId, body.macroId, body.position, body.isDead, (body.templateResults ?? {}) as Record<string, boolean>, body.characterType, body.clientConfig as Record<string, unknown> | undefined, (body.ocrResults ?? {}) as Record<string, string>)
         console.log(`[tick:macro:${instanceId.slice(0,8)}] → %s (%s)`, result.objectiveType, result.objectiveId)
         return st(result)
       } catch (err) {
@@ -199,7 +199,7 @@ app.post("/step", async (c) => {
     if (body.macroId) {
       console.log(`[step:macro:${instanceId.slice(0,8)}] macroId=%s pos=(%d,%d) dead=%s`, body.macroId, body.position.x, body.position.y, body.isDead)
       try {
-        const result = await handleCustomMacroTick(instanceId, body.macroId, body.position, body.isDead, (body.templateResults ?? {}) as Record<string, boolean>, body.characterType, body.clientConfig as Record<string, unknown> | undefined)
+        const result = await handleCustomMacroTick(instanceId, body.macroId, body.position, body.isDead, (body.templateResults ?? {}) as Record<string, boolean>, body.characterType, body.clientConfig as Record<string, unknown> | undefined, (body.ocrResults ?? {}) as Record<string, string>)
         console.log(`[step:macro:${instanceId.slice(0,8)}] → %s (%s)`, result.objectiveType, result.objectiveId)
         return st(result)
       } catch (err) {

@@ -4,7 +4,7 @@ import { macros } from "../../db/schema"
 import type {
   CustomMacro, FlowItem, ConditionSpec, ConditionType, DirectionAction,
   MacroExecState,
-  CheckTemplate, Objective,
+  CheckTemplate, CheckOcr, Objective,
 } from "./types"
 import { macroExecStates } from "./state"
 
@@ -83,6 +83,11 @@ function matchesCharacterType(
   return !b.characterType || b.characterType === characterType
 }
 
+function ocrKey(region: { x: number; y: number; w: number; h: number } | undefined): string {
+  if (!region) return "full"
+  return `${region.x}_${region.y}_${region.w}_${region.h}`
+}
+
 function evalCondition(
   cond:            ConditionSpec,
   curX:            number,
@@ -90,6 +95,7 @@ function evalCondition(
   dfConfig:        { destX?: number; destY?: number },
   templateResults: Record<string, boolean>,
   characterType?:  "FISICO" | "MAGO",
+  ocrResults?:     Record<string, string>,
 ): boolean {
   switch (cond.type) {
     case "NONE": return false
@@ -123,11 +129,20 @@ function evalCondition(
     case "COORD_LT_X":  return curX < (cond.x ?? 0)
     case "COORD_GT_Y":  return curY > (cond.y ?? 0)
     case "COORD_LT_Y":  return curY < (cond.y ?? 0)
+    case "OCR_TEXT_FOUND":
+    case "OCR_TEXT_NOT_FOUND": {
+      const key      = ocrKey(cond.region)
+      const result   = (ocrResults?.[key] ?? "").toLowerCase()
+      const expected = (cond.ocrText ?? "").toLowerCase()
+      const matches  = cond.ocrMatch === "exact" ? result === expected : result.includes(expected)
+      return cond.type === "OCR_TEXT_FOUND" ? matches : !matches
+    }
     default: return false
   }
 }
 
 const TEMPLATE_CONDITION_TYPES: ConditionType[] = ["TEMPLATE_FOUND", "TEMPLATE_NOT_FOUND"]
+const OCR_CONDITION_TYPES: ConditionType[] = ["OCR_TEXT_FOUND", "OCR_TEXT_NOT_FOUND"]
 
 function collectTemplatesFromFlow(flow: FlowItem[], ct: CheckTemplate[]): void {
   for (const item of flow) {
@@ -141,14 +156,26 @@ function collectTemplatesFromFlow(flow: FlowItem[], ct: CheckTemplate[]): void {
   }
 }
 
+function collectOcrFromFlow(flow: FlowItem[], co: CheckOcr[]): void {
+  for (const item of flow) {
+    if (item.itemType !== "goto" || !item.condition) continue
+    const cond = item.condition
+    if (!OCR_CONDITION_TYPES.includes(cond.type)) continue
+    const key = ocrKey(cond.region)
+    if (!co.find((o) => o.key === key)) co.push({ key, region: cond.region, psm: cond.ocrPsm })
+  }
+}
+
 // ── Motor de execução de um fluxo (compartilhado entre fluxo principal e paralelos) ──
 
 interface FlowCtx {
   curX: number; curY: number
   dfConfig: { destX?: number; destY?: number }
   templateResults: Record<string, boolean>
+  ocrResults: Record<string, string>
   characterType?: "FISICO" | "MAGO"
   ct: CheckTemplate[]
+  co: CheckOcr[]
   lastMonitorCheckAt?: number
   onLabelPass: (label: string) => void
 }
@@ -181,7 +208,7 @@ function runFlow(flow: FlowItem[], startPointer: number, ctx: FlowCtx, tag: stri
 
     if (item.itemType === "goto") {
       // Sem condition definida = goto incondicional (sempre verdadeiro)
-      const result = item.condition ? evalCondition(item.condition, ctx.curX, ctx.curY, ctx.dfConfig, ctx.templateResults, ctx.characterType) : true
+      const result = item.condition ? evalCondition(item.condition, ctx.curX, ctx.curY, ctx.dfConfig, ctx.templateResults, ctx.characterType, ctx.ocrResults) : true
       const targetLabel = result ? item.ifTrueLabel : item.ifFalseLabel
       pointer = targetLabel != null && labelMap.has(targetLabel) ? labelMap.get(targetLabel)! : pointer + 1
       continue
@@ -220,12 +247,33 @@ function runFlow(flow: FlowItem[], startPointer: number, ctx: FlowCtx, tag: stri
       return { kind: "idle", pointer, lastMonitorCheckAt: nextCheckAt }
     }
 
+    if (item.action?.type === "WAIT_FOR_OCR_TEXT") {
+      const region     = item.action.region
+      const key        = ocrKey(region)
+      const result     = (ctx.ocrResults[key] ?? "").toLowerCase()
+      const expected   = (item.action.ocrText ?? "").toLowerCase()
+      const intervalMs = (item.action.timeoutMs != null && item.action.timeoutMs > 0) ? item.action.timeoutMs : 0
+      const found      = item.action.ocrMatch === "exact" ? result === expected : result.includes(expected)
+
+      if (found) { pointer = pointer + 1; continue }
+
+      const now     = Date.now()
+      const elapsed = now - (ctx.lastMonitorCheckAt ?? 0)
+      let nextCheckAt = ctx.lastMonitorCheckAt
+      if (intervalMs === 0 || elapsed >= intervalMs) {
+        if (!ctx.co.find((o) => o.key === key)) ctx.co.push({ key, region, psm: item.action.ocrPsm })
+        if (intervalMs > 0) nextCheckAt = now
+      }
+      return { kind: "idle", pointer, lastMonitorCheckAt: nextCheckAt }
+    }
+
     const batch: DirectionAction[] = []
     let p = pointer
     while (p < flow.length) {
       const it = flow[p]
       if (it.itemType !== "action") break
       if (it.action?.type === "WAIT_FOR_IMAGE") break
+      if (it.action?.type === "WAIT_FOR_OCR_TEXT") break
       if (p !== pointer && it.label) ctx.onLabelPass(it.label)
       if (it.action) batch.push(it.action)
       p++
@@ -248,10 +296,12 @@ export async function handleCustomMacroTick(
   templateResults: Record<string, boolean>,
   characterType?:  "FISICO" | "MAGO",
   clientConfig?:   Record<string, unknown>,
+  ocrResults?:     Record<string, string>,
 ): Promise<Objective> {
   const ct: CheckTemplate[] = []
-  const idle = (): Objective => ({ objectiveId: "idle", objectiveType: "IDLE", payload: {}, checkTemplates: ct })
-  const obj  = (objectiveId: string, objectiveType: string, payload: object): Objective => ({ objectiveId, objectiveType, payload, checkTemplates: ct })
+  const co: CheckOcr[]      = []
+  const idle = (): Objective => ({ objectiveId: "idle", objectiveType: "IDLE", payload: {}, checkTemplates: ct, checkOcr: co })
+  const obj  = (objectiveId: string, objectiveType: string, payload: object): Objective => ({ objectiveId, objectiveType, payload, checkTemplates: ct, checkOcr: co })
 
   const macroRow = await db.query.macros.findFirst({ where: eq(macros.id, macroId) })
   if (!macroRow) return idle()
@@ -273,16 +323,22 @@ export async function handleCustomMacroTick(
   const { x: curX, y: curY } = position
   const _match = (b: { characterType?: "FISICO" | "MAGO" | null }): boolean => matchesCharacterType(b, characterType)
 
-  // Coleta proativa de templates: todos os goto do fluxo principal + paralelos armados/full-time
+  // Coleta proativa de templates e OCR: todos os goto do fluxo principal + paralelos armados/full-time
   collectTemplatesFromFlow(macro.flow ?? [], ct)
+  collectOcrFromFlow(macro.flow ?? [], co)
   for (const pf of macro.parallelBlocks ?? []) {
     if (pf.triggerAfterLabel) {
       const pfs = exState.parallelStates.get(pf.id)
       if (!pfs?.armed) continue
     }
     collectTemplatesFromFlow(pf.flow ?? [], ct)
+    collectOcrFromFlow(pf.flow ?? [], co)
     if (TEMPLATE_CONDITION_TYPES.includes(pf.trigger.type) && pf.trigger.templateName) {
       if (!ct.find((t) => t.name === pf.trigger.templateName)) ct.push({ name: pf.trigger.templateName, region: pf.trigger.region })
+    }
+    if (OCR_CONDITION_TYPES.includes(pf.trigger.type)) {
+      const key = ocrKey(pf.trigger.region)
+      if (!co.find((o) => o.key === key)) co.push({ key, region: pf.trigger.region, psm: pf.trigger.ocrPsm })
     }
   }
 
@@ -303,7 +359,7 @@ export async function handleCustomMacroTick(
 
     if (pf.triggerAfterLabel && !pfs.armed) continue
 
-    const condResult = evalCondition(pf.trigger, curX, curY, dfConfig, templateResults, characterType)
+    const condResult = evalCondition(pf.trigger, curX, curY, dfConfig, templateResults, characterType, ocrResults)
     if (pfs.onCompleteDone && !condResult) pfs.onCompleteDone = false
 
     if (!pfs.triggered && !pfs.onCompleteDone && condResult && _match(pf)) {
@@ -314,7 +370,7 @@ export async function handleCustomMacroTick(
     if (!pfs.triggered) continue
 
     const pfCtx: FlowCtx = {
-      curX, curY, dfConfig, templateResults, characterType, ct,
+      curX, curY, dfConfig, templateResults, ocrResults: ocrResults ?? {}, characterType, ct, co,
       lastMonitorCheckAt: pfs.lastMonitorCheckAt,
       onLabelPass: () => {}, // paralelos não armam outros via suas próprias labels (poderia ser adicionado depois se necessário)
     }
@@ -356,7 +412,7 @@ export async function handleCustomMacroTick(
   if (!macro.flow?.length) { macroExecStates.set(instanceId, exState); return idle() }
 
   const mainCtx: FlowCtx = {
-    curX, curY, dfConfig, templateResults, characterType, ct,
+    curX, curY, dfConfig, templateResults, ocrResults: ocrResults ?? {}, characterType, ct, co,
     lastMonitorCheckAt: exState.lastMonitorCheckAt,
     onLabelPass: armLabel,
   }

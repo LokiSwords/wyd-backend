@@ -7,6 +7,7 @@ export const TickBodySchema = z.object({
   isDead:          z.boolean(),
   macroId:         z.string().min(1).max(100).optional(),
   templateResults: z.record(z.string(), z.boolean()).optional(),
+  ocrResults:      z.record(z.string(), z.string()).optional(),
   characterType:   z.enum(["FISICO", "MAGO"]).optional(),
   clientConfig:    z.record(z.string(), z.unknown()).optional(),
 })
@@ -16,7 +17,7 @@ export type TickBody = z.infer<typeof TickBodySchema>
 
 export interface ClickPoint { x: number; y: number }
 
-export type DirectionActionType = "MOVE_MOUSE" | "MOVE_MOUSE_BY" | "MIDDLE_DOWN" | "MIDDLE_UP" | "PRESS_KEY" | "KEY_DOWN" | "KEY_UP" | "MOVE_TO_TEMPLATE" | "INTERACT_NPC" | "NAVIGATE_TO" | "NAVIGATE_PATH" | "WAIT" | "CLICK_UNTIL_IMAGE" | "WAIT_FOR_IMAGE"
+export type DirectionActionType = "MOVE_MOUSE" | "MOVE_MOUSE_BY" | "MIDDLE_DOWN" | "MIDDLE_UP" | "PRESS_KEY" | "KEY_DOWN" | "KEY_UP" | "MOVE_TO_TEMPLATE" | "INTERACT_NPC" | "NAVIGATE_TO" | "NAVIGATE_PATH" | "WAIT" | "CLICK_UNTIL_IMAGE" | "WAIT_FOR_IMAGE" | "WAIT_FOR_OCR_TEXT"
 export interface DirectionAction {
   type:           DirectionActionType
   x?:             number; y?: number
@@ -29,6 +30,9 @@ export interface DirectionAction {
   moveAfterX?:    number; moveAfterY?: number
   npcName?:       string
   count?:         number
+  ocrText?:       string
+  ocrPsm?:        number
+  ocrMatch?:      "contains" | "exact"
 }
 
 // ── Route waypoints ────────────────────────────────────────────────────────────
@@ -66,7 +70,7 @@ export interface NavState {
 
 // ── Condições (reusadas por GOTO_IF e por triggers de fluxo paralelo) ──────────
 
-export type ConditionType = "NONE" | "SPOT_FINAL" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "COORDINATES_NOT_EQUAL" | "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND" | "COORD_EQ_X" | "COORD_EQ_Y" | "COORD_NEQ_X" | "COORD_NEQ_Y" | "COORD_GT_X" | "COORD_LT_X" | "COORD_GT_Y" | "COORD_LT_Y" | "CHARACTER_IS"
+export type ConditionType = "NONE" | "SPOT_FINAL" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "COORDINATES_NOT_EQUAL" | "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND" | "COORD_EQ_X" | "COORD_EQ_Y" | "COORD_NEQ_X" | "COORD_NEQ_Y" | "COORD_GT_X" | "COORD_LT_X" | "COORD_GT_Y" | "COORD_LT_Y" | "CHARACTER_IS" | "OCR_TEXT_FOUND" | "OCR_TEXT_NOT_FOUND"
 
 export interface ConditionSpec {
   type:            ConditionType
@@ -76,6 +80,9 @@ export interface ConditionSpec {
   region?:         { x: number; y: number; w: number; h: number }
   characterType?:  "FISICO" | "MAGO"
   threshold?:      number
+  ocrText?:        string
+  ocrPsm?:         number
+  ocrMatch?:       "contains" | "exact"
 }
 
 // ── Fluxo (substitui ExecBlock/ExecSection/ExitCondition) ──────────────────────
@@ -141,7 +148,8 @@ export interface MacroExecState {
 }
 
 export interface CheckTemplate { name: string; region?: { x: number; y: number; w: number; h: number }; threshold?: number }
-export type Objective = { objectiveId: string; objectiveType: string; payload: object; checkTemplates?: CheckTemplate[] }
+export interface CheckOcr      { key: string;  region?: { x: number; y: number; w: number; h: number }; psm?: number }
+export type Objective = { objectiveId: string; objectiveType: string; payload: object; checkTemplates?: CheckTemplate[]; checkOcr?: CheckOcr[] }
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
