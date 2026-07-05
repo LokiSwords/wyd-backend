@@ -30,11 +30,12 @@ export interface DirectionAction {
   moveAfterX?:    number; moveAfterY?: number
   npcName?:       string
   count?:         number
-  ocrText?:       string
-  ocrTexts?:      string[]
-  ocrPsm?:        number
-  ocrMatch?:      "contains" | "exact"
-  ocrRegion?:     { x: number; y: number; w: number; h: number }
+  ocrText?:                string
+  ocrTexts?:               string[]
+  ocrPsm?:                 number
+  ocrMatch?:               "contains" | "exact"
+  ocrRegion?:              { x: number; y: number; w: number; h: number }
+  ocrUseTemplateRegion?:   boolean
 }
 
 // ── Route waypoints ────────────────────────────────────────────────────────────
