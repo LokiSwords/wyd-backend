@@ -19,6 +19,7 @@ import agentRoutes                             from "./routes/agent"
 import macrosRoutes                            from "./routes/macros"
 import adminRoutes                             from "./routes/admin"
 import { templateRoutes, adminTemplateRoutes } from "./routes/templates"
+import { itemIconRoutes, adminItemIconRoutes } from "./routes/item-icons"
 import { db }          from "./db"
 import { activeSessions, passwordResetCodes } from "./db/schema"
 import { lt, sql }     from "drizzle-orm"
@@ -71,9 +72,11 @@ app.post("/agent/compute-path", async (c) => {
 app.route("/auth",            authRoutes)
 app.route("/agent",           agentRoutes)
 app.route("/macros",          macrosRoutes)
-app.route("/templates",       templateRoutes)
-app.route("/admin",           adminRoutes)
-app.route("/admin/templates", adminTemplateRoutes)
+app.route("/templates",        templateRoutes)
+app.route("/item-icons",       itemIconRoutes)
+app.route("/admin",            adminRoutes)
+app.route("/admin/templates",  adminTemplateRoutes)
+app.route("/admin/item-icons", adminItemIconRoutes)
 
 const port = Number(process.env.PORT ?? 3000)
 
