@@ -8,7 +8,7 @@ import { activeSessions } from "../../db/schema"
 import { authMiddleware }  from "../../middleware/auth"
 import { tickRateLimiter } from "../../middleware/rateLimiter"
 import { TickBodySchema, SESSION_TTL_MS } from "./types"
-import { navStates, navStateLastSeen, processingTick, macroExecStates } from "./state"
+import { navStates, navStateLastSeen, processingTick, macroExecStates, startPointerOverrides } from "./state"
 import { handleDragonFieldTick } from "./dragonField"
 import { handleCustomMacroTick } from "./macroExecutor"
 
@@ -61,6 +61,23 @@ app.get("/config", async (c) => {
   navStates.delete(instanceId)
   macroExecStates.delete(instanceId)
   return c.json({ ok: true })
+})
+
+// POST /agent/seek — jump execution to a specific step
+app.post("/seek", async (c) => {
+  const { instanceId } = c.get("auth")
+  const { pointer } = await c.req.json<{ pointer: number }>()
+  const exState = macroExecStates.get(instanceId)
+  if (exState) { exState.pointer = pointer; exState.actionsEmitted = false }
+  startPointerOverrides.set(instanceId, pointer)
+  return c.json({ ok: true })
+})
+
+// GET /agent/exec-state — current pointer for UI polling
+app.get("/exec-state", async (c) => {
+  const { instanceId } = c.get("auth")
+  const exState = macroExecStates.get(instanceId)
+  return c.json({ pointer: exState?.pointer ?? null, macroId: exState?.macroId ?? null })
 })
 
 // POST /agent/tick

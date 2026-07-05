@@ -6,7 +6,7 @@ import type {
   MacroExecState,
   CheckTemplate, CheckOcr, Objective,
 } from "./types"
-import { macroExecStates } from "./state"
+import { macroExecStates, startPointerOverrides } from "./state"
 
 // ── Variable resolution ───────────────────────────────────────────────────────
 
@@ -327,7 +327,9 @@ export async function handleCustomMacroTick(
 
   let exState = macroExecStates.get(instanceId) as MacroExecState | undefined
   if (!exState || exState.macroId !== macroId) {
-    exState = { macroId, pointer: 0, actionsEmitted: false, parallelStates: new Map() }
+    const initialPointer = startPointerOverrides.get(instanceId) ?? 0
+    startPointerOverrides.delete(instanceId)
+    exState = { macroId, pointer: initialPointer, actionsEmitted: false, parallelStates: new Map() }
     macroExecStates.set(instanceId, exState)
   }
   if (!exState.parallelStates) exState.parallelStates = new Map()
