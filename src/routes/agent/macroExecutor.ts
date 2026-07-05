@@ -131,10 +131,10 @@ function evalCondition(
     case "COORD_LT_Y":  return curY < (cond.y ?? 0)
     case "OCR_TEXT_FOUND":
     case "OCR_TEXT_NOT_FOUND": {
-      const key      = ocrKey(cond.region)
-      const result   = (ocrResults?.[key] ?? "").toLowerCase()
-      const expected = (cond.ocrText ?? "").toLowerCase()
-      const matches  = cond.ocrMatch === "exact" ? result === expected : result.includes(expected)
+      const key       = ocrKey(cond.region)
+      const result    = (ocrResults?.[key] ?? "").toLowerCase()
+      const candidates = [cond.ocrText ?? "", ...(cond.ocrTexts ?? [])].filter(Boolean).map((t) => t.toLowerCase())
+      const matches   = candidates.some((exp) => cond.ocrMatch === "exact" ? result === exp : result.includes(exp))
       return cond.type === "OCR_TEXT_FOUND" ? matches : !matches
     }
     default: return false
@@ -248,12 +248,12 @@ function runFlow(flow: FlowItem[], startPointer: number, ctx: FlowCtx, tag: stri
     }
 
     if (item.action?.type === "WAIT_FOR_OCR_TEXT") {
-      const region     = item.action.region
-      const key        = ocrKey(region)
-      const result     = (ctx.ocrResults[key] ?? "").toLowerCase()
-      const expected   = (item.action.ocrText ?? "").toLowerCase()
-      const intervalMs = (item.action.timeoutMs != null && item.action.timeoutMs > 0) ? item.action.timeoutMs : 0
-      const found      = item.action.ocrMatch === "exact" ? result === expected : result.includes(expected)
+      const region      = item.action.region
+      const key         = ocrKey(region)
+      const result      = (ctx.ocrResults[key] ?? "").toLowerCase()
+      const candidates  = [item.action.ocrText ?? "", ...(item.action.ocrTexts ?? [])].filter(Boolean).map((t) => t.toLowerCase())
+      const intervalMs  = (item.action.timeoutMs != null && item.action.timeoutMs > 0) ? item.action.timeoutMs : 0
+      const found       = candidates.some((exp) => item.action!.ocrMatch === "exact" ? result === exp : result.includes(exp))
 
       if (found) { pointer = pointer + 1; continue }
 

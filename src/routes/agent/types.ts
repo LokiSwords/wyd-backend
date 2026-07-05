@@ -17,7 +17,7 @@ export type TickBody = z.infer<typeof TickBodySchema>
 
 export interface ClickPoint { x: number; y: number }
 
-export type DirectionActionType = "MOVE_MOUSE" | "MOVE_MOUSE_BY" | "MIDDLE_DOWN" | "MIDDLE_UP" | "PRESS_KEY" | "KEY_DOWN" | "KEY_UP" | "MOVE_TO_TEMPLATE" | "INTERACT_NPC" | "NAVIGATE_TO" | "NAVIGATE_PATH" | "WAIT" | "CLICK_UNTIL_IMAGE" | "WAIT_FOR_IMAGE" | "WAIT_FOR_OCR_TEXT"
+export type DirectionActionType = "MOVE_MOUSE" | "MOVE_MOUSE_BY" | "MIDDLE_DOWN" | "MIDDLE_UP" | "PRESS_KEY" | "KEY_DOWN" | "KEY_UP" | "MOVE_TO_TEMPLATE" | "INTERACT_NPC" | "NAVIGATE_TO" | "NAVIGATE_PATH" | "WAIT" | "CLICK_UNTIL_IMAGE" | "WAIT_FOR_IMAGE" | "WAIT_FOR_OCR_TEXT" | "MOVE_TO_OCR_TEXT"
 export interface DirectionAction {
   type:           DirectionActionType
   x?:             number; y?: number
@@ -31,8 +31,10 @@ export interface DirectionAction {
   npcName?:       string
   count?:         number
   ocrText?:       string
+  ocrTexts?:      string[]
   ocrPsm?:        number
   ocrMatch?:      "contains" | "exact"
+  ocrRegion?:     { x: number; y: number; w: number; h: number }
 }
 
 // ── Route waypoints ────────────────────────────────────────────────────────────
@@ -81,6 +83,7 @@ export interface ConditionSpec {
   characterType?:  "FISICO" | "MAGO"
   threshold?:      number
   ocrText?:        string
+  ocrTexts?:       string[]
   ocrPsm?:         number
   ocrMatch?:       "contains" | "exact"
 }
