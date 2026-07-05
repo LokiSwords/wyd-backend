@@ -69,11 +69,13 @@ export interface NavState {
 export type ConditionType = "NONE" | "SPOT_FINAL" | "COORDINATES_EXACT" | "COORDINATES_TOLERANCE" | "COORDINATES_NOT_EQUAL" | "TEMPLATE_FOUND" | "TEMPLATE_NOT_FOUND" | "COORD_EQ_X" | "COORD_EQ_Y" | "COORD_NEQ_X" | "COORD_NEQ_Y" | "COORD_GT_X" | "COORD_LT_X" | "COORD_GT_Y" | "COORD_LT_Y" | "CHARACTER_IS"
 
 export interface ConditionSpec {
-  type:           ConditionType
-  x?:             number; y?: number; tolerance?: number
-  templateName?:  string
-  region?:        { x: number; y: number; w: number; h: number }
-  characterType?: "FISICO" | "MAGO"
+  type:            ConditionType
+  x?:              number; y?: number; tolerance?: number
+  templateName?:   string
+  templateNames?:  string[]
+  region?:         { x: number; y: number; w: number; h: number }
+  characterType?:  "FISICO" | "MAGO"
+  threshold?:      number
 }
 
 // ── Fluxo (substitui ExecBlock/ExecSection/ExitCondition) ──────────────────────
@@ -138,7 +140,7 @@ export interface MacroExecState {
   parallelStates: Map<string, ParallelFlowState>
 }
 
-export interface CheckTemplate { name: string; region?: { x: number; y: number; w: number; h: number } }
+export interface CheckTemplate { name: string; region?: { x: number; y: number; w: number; h: number }; threshold?: number }
 export type Objective = { objectiveId: string; objectiveType: string; payload: object; checkTemplates?: CheckTemplate[] }
 
 // ── Constants ──────────────────────────────────────────────────────────────────

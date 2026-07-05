@@ -136,7 +136,7 @@ function collectTemplatesFromFlow(flow: FlowItem[], ct: CheckTemplate[]): void {
     if (!TEMPLATE_CONDITION_TYPES.includes(cond.type)) continue
     const names = [cond.templateName, ...((cond as any).templateNames ?? [])].filter(Boolean) as string[]
     for (const name of names) {
-      if (!ct.find((t) => t.name === name)) ct.push({ name, region: cond.region })
+      if (!ct.find((t) => t.name === name)) ct.push({ name, region: cond.region, threshold: cond.threshold })
     }
   }
 }
