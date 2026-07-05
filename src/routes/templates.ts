@@ -61,6 +61,21 @@ templateRoutes.post("/", async (c) => {
   return c.json({ ok: true, name }, 201)
 })
 
+// DELETE /templates/:name — exclusão permanente (somente sysadmin, via licença)
+templateRoutes.delete("/:name", (c) => {
+  const { isSysAdmin } = c.get("auth")
+  if (!isSysAdmin) return c.json({ error: "Sem permissão." }, 403)
+
+  const name = basename(c.req.param("name"))
+  if (!VALID_NAME.test(name)) return c.json({ error: "Nome inválido." }, 400)
+
+  const filePath = join(TEMPLATES_DIR, name)
+  if (!existsSync(filePath)) return c.json({ error: "Template não encontrado." }, 404)
+
+  unlinkSync(filePath)
+  return c.json({ ok: true })
+})
+
 // ── Rotas admin — listagem e exclusão ─────────────────────────────────────────
 
 export const adminTemplateRoutes = new Hono()
