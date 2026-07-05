@@ -33,7 +33,7 @@ app.use("*", logger((str) =>
   console.log(str.replace(/Bearer\s+[^\s"']+/g, "Bearer [REDACTED]"))
 ))
 app.use("*", secureHeaders())
-app.use("*", bodyLimit({ maxSize: 512 * 1024 })) // 512 KB máximo por request
+app.use("*", bodyLimit({ maxSize: 2 * 1024 * 1024 })) // 2 MB máximo por request
 
 // Origens permitidas: Electron (app://) + localhost apenas em dev + ALLOWED_ORIGINS env var
 const isDev = process.env.NODE_ENV !== "production"
