@@ -83,10 +83,12 @@ export interface ConditionSpec {
   region?:         { x: number; y: number; w: number; h: number }
   characterType?:  "FISICO" | "MAGO"
   threshold?:      number
-  ocrText?:        string
-  ocrTexts?:       string[]
-  ocrPsm?:         number
-  ocrMatch?:       "contains" | "exact"
+  ocrText?:              string
+  ocrTexts?:             string[]
+  ocrPsm?:               number
+  ocrMatch?:             "contains" | "exact"
+  ocrRegion?:            { x: number; y: number; w: number; h: number }
+  ocrUseTemplateRegion?: boolean
 }
 
 // ── Fluxo (substitui ExecBlock/ExecSection/ExitCondition) ──────────────────────
@@ -151,7 +153,17 @@ export interface MacroExecState {
   parallelStates: Map<string, ParallelFlowState>
 }
 
-export interface CheckTemplate { name: string; region?: { x: number; y: number; w: number; h: number }; threshold?: number }
+export interface CheckTemplate {
+  name: string
+  region?: { x: number; y: number; w: number; h: number }
+  threshold?: number
+  ocrText?: string
+  ocrTexts?: string[]
+  ocrRegion?: { x: number; y: number; w: number; h: number }
+  ocrUseTemplateRegion?: boolean
+  ocrPsm?: number
+  ocrMatch?: "contains" | "exact"
+}
 export interface CheckOcr      { key: string;  region?: { x: number; y: number; w: number; h: number }; psm?: number }
 export type Objective = { objectiveId: string; objectiveType: string; payload: object; checkTemplates?: CheckTemplate[]; checkOcr?: CheckOcr[] }
 

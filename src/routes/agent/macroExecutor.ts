@@ -150,8 +150,20 @@ function collectTemplatesFromFlow(flow: FlowItem[], ct: CheckTemplate[]): void {
     const cond = item.condition
     if (!TEMPLATE_CONDITION_TYPES.includes(cond.type)) continue
     const names = [cond.templateName, ...((cond as any).templateNames ?? [])].filter(Boolean) as string[]
+    const hasOcr = !!(cond.ocrText || (cond.ocrTexts ?? []).length)
     for (const name of names) {
-      if (!ct.find((t) => t.name === name)) ct.push({ name, region: cond.region, threshold: cond.threshold })
+      if (!ct.find((t) => t.name === name)) {
+        const entry: CheckTemplate = { name, region: cond.region, threshold: cond.threshold }
+        if (hasOcr) {
+          entry.ocrText              = cond.ocrText
+          entry.ocrTexts             = cond.ocrTexts
+          entry.ocrPsm               = cond.ocrPsm
+          entry.ocrMatch             = cond.ocrMatch
+          entry.ocrRegion            = (cond as any).ocrRegion
+          entry.ocrUseTemplateRegion = (cond as any).ocrUseTemplateRegion
+        }
+        ct.push(entry)
+      }
     }
   }
 }
