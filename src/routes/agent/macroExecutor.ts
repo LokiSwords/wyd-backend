@@ -161,6 +161,10 @@ function collectTemplatesFromFlow(flow: FlowItem[], ct: CheckTemplate[]): void {
           entry.ocrMatch             = cond.ocrMatch
           entry.ocrRegion            = (cond as any).ocrRegion
           entry.ocrUseTemplateRegion = (cond as any).ocrUseTemplateRegion
+          entry.ocrPadTop            = (cond as any).ocrPadTop
+          entry.ocrPadBottom         = (cond as any).ocrPadBottom
+          entry.ocrPadLeft           = (cond as any).ocrPadLeft
+          entry.ocrPadRight          = (cond as any).ocrPadRight
         }
         ct.push(entry)
       }

@@ -36,6 +36,10 @@ export interface DirectionAction {
   ocrMatch?:               "contains" | "exact"
   ocrRegion?:              { x: number; y: number; w: number; h: number }
   ocrUseTemplateRegion?:   boolean
+  ocrPadTop?:              number
+  ocrPadBottom?:           number
+  ocrPadLeft?:             number
+  ocrPadRight?:            number
 }
 
 // ── Route waypoints ────────────────────────────────────────────────────────────
@@ -89,6 +93,10 @@ export interface ConditionSpec {
   ocrMatch?:             "contains" | "exact"
   ocrRegion?:            { x: number; y: number; w: number; h: number }
   ocrUseTemplateRegion?: boolean
+  ocrPadTop?:            number
+  ocrPadBottom?:         number
+  ocrPadLeft?:           number
+  ocrPadRight?:          number
 }
 
 // ── Fluxo (substitui ExecBlock/ExecSection/ExitCondition) ──────────────────────
@@ -161,6 +169,10 @@ export interface CheckTemplate {
   ocrTexts?: string[]
   ocrRegion?: { x: number; y: number; w: number; h: number }
   ocrUseTemplateRegion?: boolean
+  ocrPadTop?: number
+  ocrPadBottom?: number
+  ocrPadLeft?: number
+  ocrPadRight?: number
   ocrPsm?: number
   ocrMatch?: "contains" | "exact"
 }
