@@ -165,6 +165,7 @@ function collectTemplatesFromFlow(flow: FlowItem[], ct: CheckTemplate[]): void {
           entry.ocrPadBottom         = (cond as any).ocrPadBottom
           entry.ocrPadLeft           = (cond as any).ocrPadLeft
           entry.ocrPadRight          = (cond as any).ocrPadRight
+          entry.ocrPreprocess        = (cond as any).ocrPreprocess
         }
         ct.push(entry)
       }
@@ -178,7 +179,7 @@ function collectOcrFromFlow(flow: FlowItem[], co: CheckOcr[]): void {
     const cond = item.condition
     if (!OCR_CONDITION_TYPES.includes(cond.type)) continue
     const key = ocrKey(cond.region)
-    if (!co.find((o) => o.key === key)) co.push({ key, region: cond.region, psm: cond.ocrPsm })
+    if (!co.find((o) => o.key === key)) co.push({ key, region: cond.region, psm: cond.ocrPsm, preprocess: (cond as any).ocrPreprocess })
   }
 }
 

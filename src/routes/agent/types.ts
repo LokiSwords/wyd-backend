@@ -40,6 +40,7 @@ export interface DirectionAction {
   ocrPadBottom?:           number
   ocrPadLeft?:             number
   ocrPadRight?:            number
+  ocrPreprocess?:          "otsu" | "white"
 }
 
 // ── Route waypoints ────────────────────────────────────────────────────────────
@@ -97,6 +98,7 @@ export interface ConditionSpec {
   ocrPadBottom?:         number
   ocrPadLeft?:           number
   ocrPadRight?:          number
+  ocrPreprocess?:        "otsu" | "white"
 }
 
 // ── Fluxo (substitui ExecBlock/ExecSection/ExitCondition) ──────────────────────
@@ -175,8 +177,9 @@ export interface CheckTemplate {
   ocrPadRight?: number
   ocrPsm?: number
   ocrMatch?: "contains" | "exact"
+  ocrPreprocess?: "otsu" | "white"
 }
-export interface CheckOcr      { key: string;  region?: { x: number; y: number; w: number; h: number }; psm?: number }
+export interface CheckOcr      { key: string;  region?: { x: number; y: number; w: number; h: number }; psm?: number; preprocess?: "otsu" | "white" }
 export type Objective = { objectiveId: string; objectiveType: string; payload: object; checkTemplates?: CheckTemplate[]; checkOcr?: CheckOcr[] }
 
 // ── Constants ──────────────────────────────────────────────────────────────────
