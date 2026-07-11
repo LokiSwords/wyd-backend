@@ -2,25 +2,20 @@ import fs from "fs"
 import path from "path"
 import { fileURLToPath } from "url"
 
-const MAP_SIZE = 4096   // espaço de coordenadas do mundo (usado por isBlocked/A*)
-const ATTR_SIZE = 1024  // resolução real do AttributeMap.dat — 4 tiles do mundo por byte
+const MAP_SIZE = 4096   // espaço de coordenadas do mundo == resolução do HeightMap.dat
 let data: Buffer | null = null
 
-// AttributeMap.dat (bitflags de colisão/atributo por tile) — não confundir com
-// HeightMap.dat (elevação contínua, usado só pra renderização/decoração em
-// desktop/scripts/gen_map.py). HeightMap.dat NÃO indica obstáculo: valores
-// não-zero ali são relevo/decoração andável, não bloqueio. O bit real de
-// obstáculo/atributo vem do AttributeMap.dat.
+// HeightMap.dat é elevação contínua (0-255) — quase todo valor não-zero é só
+// relevo/decoração andável, sem relação com obstáculo. A EXCEÇÃO é o valor
+// sentinela 127: pico isolado (~587 mil pixels, ~3.5% do mapa, com os vizinhos
+// 126/128 quase zerados) que aparece exatamente nas bordas/paredes reais das
+// estruturas — confirmado visualmente comparando com o layout de referência
+// do jogo. É esse valor, e só ele, que indica obstáculo real.
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
-const defaultPath = path.resolve(__dirname, "../../../data/AttributeMap.dat")
+const defaultPath = path.resolve(__dirname, "../../../data/HeightMap.dat")
 
-// Único valor não-zero confirmado como NÃO bloqueante: 0x40 (bit 6) — marca
-// relevo/estrutura andável (amarelo em desktop/scripts/gen_map.py::render_obstacles).
-// Qualquer outro valor não-zero (0x02 vermelho, 0x04 laranja, 0x44 magenta,
-// 0x64 azul, ou combinações não catalogadas) é tratado como obstáculo real —
-// postura conservadora: só abrimos exceção pro caso confirmado.
-const NON_BLOCKING_ATTR = 0x40
+const WALL_VALUE = 127
 
 export function loadHeightMap(filePath?: string): boolean {
   const p = filePath ?? defaultPath
@@ -29,7 +24,7 @@ export function loadHeightMap(filePath?: string): boolean {
     return false
   }
   data = fs.readFileSync(p)
-  if (data.length !== ATTR_SIZE * ATTR_SIZE) {
+  if (data.length !== MAP_SIZE * MAP_SIZE) {
     console.warn("[heightmap] tamanho inesperado:", data.length)
     data = null
     return false
@@ -45,8 +40,7 @@ export function isLoaded(): boolean {
 export function isBlocked(x: number, y: number): boolean {
   if (!data) return false
   if (x < 0 || x >= MAP_SIZE || y < 0 || y >= MAP_SIZE) return true
-  const attr = data[Math.floor(y / 4) * ATTR_SIZE + Math.floor(x / 4)]
-  return attr !== 0 && attr !== NON_BLOCKING_ATTR
+  return data[y * MAP_SIZE + x] === WALL_VALUE
 }
 
 export function isNearBlocked(x: number, y: number, margin: number = 1): boolean {
