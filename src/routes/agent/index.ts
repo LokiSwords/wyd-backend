@@ -8,7 +8,7 @@ import { activeSessions } from "../../db/schema"
 import { authMiddleware }  from "../../middleware/auth"
 import { tickRateLimiter } from "../../middleware/rateLimiter"
 import { TickBodySchema, SESSION_TTL_MS } from "./types"
-import { navStates, navStateLastSeen, processingTick, macroExecStates } from "./state"
+import { navStates, navStateLastSeen, processingTick, macroExecStates, livePositions } from "./state"
 import { handleDragonFieldTick } from "./dragonField"
 import { handleCustomMacroTick } from "./macroExecutor"
 
@@ -111,6 +111,8 @@ app.post("/tick", tickRateLimiter, async (c) => {
   if (!parsed.success) return c.json({ error: "Body inválido.", details: parsed.error.flatten() }, 400)
   const body = parsed.data
 
+  livePositions.set(instanceId, { licenseId: license.id, x: body.position.x, y: body.position.y, ts: Date.now() })
+
   if (processingTick.has(instanceId)) {
     return st({ objectiveId: "idle", objectiveType: "IDLE", payload: {} })
   }
@@ -139,6 +141,19 @@ app.post("/tick", tickRateLimiter, async (c) => {
   } finally {
     processingTick.delete(instanceId)
   }
+})
+
+// GET /agent/live — posições em tempo real de todas as instâncias ativas da licença
+app.get("/live", async (c) => {
+  const { license } = c.get("auth")
+  const stale = Date.now() - 120_000
+  const positions = []
+  for (const [instanceId, pos] of livePositions) {
+    if (pos.licenseId === license.id && pos.ts > stale) {
+      positions.push({ instanceId, x: pos.x, y: pos.y, ts: pos.ts })
+    }
+  }
+  return c.json({ positions })
 })
 
 // POST /agent/error
