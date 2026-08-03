@@ -1,4 +1,4 @@
-# wyd-backend — Convenções de desenvolvimento
+# backend — Convenções de desenvolvimento
 
 ## Stack
 

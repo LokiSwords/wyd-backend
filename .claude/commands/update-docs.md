@@ -1,4 +1,4 @@
-Analyze the recent changes in this repository and update the documentation in the wyd-docs repository.
+Analyze the recent changes in this repository and update the documentation in the docs repository.
 
 Steps:
 1. Run `git log -1 --format="%H %s"` to get the latest commit info
@@ -9,7 +9,7 @@ Steps:
    - Changes to `src/db/schema.ts` → update `docs/backend/database.md`
    - Changes to `src/middleware/` → update `docs/backend/middleware.md`
    - New endpoints or breaking changes → update `docs/backend/README.md`
-5. Access the local path `../wyd-docs` (or clone `https://github.com/Camarujo133/wyd-docs`)
+5. Access the local path `../docs` (or clone `https://github.com/LokiSwords/docs`)
 6. Update the relevant documentation files with clear, concise descriptions of what changed
 7. Commit the docs changes with message: `docs(backend): update from commit <hash>`
 

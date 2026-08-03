@@ -1,4 +1,4 @@
-// Sobe pro backend qualquer template que exista só localmente (wyd-agent/templates/),
+// Sobe pro backend qualquer template que exista só localmente (agent/templates/),
 // fechando o gap documentado entre captura local e o backend (fonte de verdade).
 //
 // Credenciais via env, nunca hardcoded:
@@ -27,10 +27,10 @@ const MAX_SIZE   = 2 * 1024 * 1024
 
 const HEADERS = { Authorization: `Bearer ${LICENSE_TOKEN}`, "X-Instance-ID": INSTANCE_ID }
 
-// Pastas locais candidatas — wyd-agent/templates é a usada pelo editor (dev) e pelo agente Python em runtime.
+// Pastas locais candidatas — agent/templates é a usada pelo editor (dev) e pelo agente Python em runtime.
 const CANDIDATE_DIRS = [
-  resolve(__dirname, "..", "..", "wyd-agent", "templates"),
-  resolve(__dirname, "..", "..", "agent", "templates"), // pasta antiga, removida do git — só avisa se ainda existir em disco
+  resolve(__dirname, "..", "..", "agent", "templates"),
+  resolve(__dirname, "..", "..", "wyd-agent", "templates"), // nome antigo da pasta — mantido para clones existentes
 ]
 
 function listLocalFiles(dir) {

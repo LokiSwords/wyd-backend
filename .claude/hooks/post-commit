@@ -1,5 +1,5 @@
 #!/bin/sh
-# Auto-updates wyd-docs after each commit.
+# Auto-updates docs after each commit.
 # Requires Claude Code CLI: https://claude.ai/code
 echo "[docs] Updating documentation..."
 claude --print "/update-docs" 2>&1 | tail -5

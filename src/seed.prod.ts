@@ -39,7 +39,7 @@ async function seedProd(): Promise<void> {
   console.log("  SENHA : " + password)
   console.log(sep)
   console.log("  ⚠  Salve agora — não será exibido novamente!")
-  console.log("  Configure no arquivo wyd-agent/.env:")
+  console.log("  Configure no arquivo agent/.env:")
   console.log("  LICENSE_TOKEN=" + token)
   console.log(sep + "\n")
 
